@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5 (2026-12-11)
+
+- Republish of 0.2.4: the 0.2.4 npm package was missing `dist/` (deprecated). No code change.
+
 ## 0.2.4 (2026-12-11)
 
 - Channel post templates: `GET /channels/templates` (every channel's template, with `source`:
