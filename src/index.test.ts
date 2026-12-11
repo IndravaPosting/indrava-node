@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
 import { generate, typeOf } from "../scripts/generate.ts";
-import { buildRequest, createClient, IndravaError } from "./index.ts";
+import { buildRequest, createClient, IndravaError, matchChannels } from "./index.ts";
 
 test("operations.ts is what the OpenAPI document generates", () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -200,4 +200,17 @@ test("the key and the base URL come from the environment by default", async () =
   vi.stubEnv("INDRAVA_API_KEY", "");
   expect(() => createClient({ fetch })).toThrow("INDRAVA_API_KEY");
   vi.unstubAllEnvs();
+});
+
+test("matchChannels: an id, a set, a platform, a handle or a name; several is an error", () => {
+  const chs = [
+    { id: "c1", name: "Crossly", provider: "instagram", handle: "crosslycommerce" },
+    { id: "c2", name: "Crossly", provider: "tiktok", handle: null },
+  ];
+  const sets = [{ name: "Launch", channelIds: ["c2"] }];
+  expect(matchChannels("@crosslycommerce", chs, sets)).toEqual(["c1"]);
+  expect(matchChannels("tiktok", chs, sets)).toEqual(["c2"]);
+  expect(matchChannels("launch", chs, sets)).toEqual(["c2"]);
+  expect(matchChannels("all", chs, sets)).toEqual(["c1", "c2"]);
+  expect(() => matchChannels("crossly", chs, sets)).toThrow(/matches 2/);
 });

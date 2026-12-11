@@ -77,7 +77,40 @@ export type Client = Api & {
    * the targets carry `remoteUrl`, `error` and `errorCode`. Throws when `timeout` passes first.
    */
   waitUntilSettled(postId: string, options?: WaitOptions): Promise<Output<"posts.get">>;
+  /**
+   * Channel ids for words as the CLI's `--channel` takes them: an id, `all`, a channel set's
+   * name (all its channels), or one channel by platform (`instagram`), `@handle` or name.
+   * A word that matches several channels (or none) throws, listing them.
+   */
+  resolveChannels(words: string[]): Promise<string[]>;
 };
+
+type Named = { id: string; name: string; provider: string; handle?: string | null };
+const same = (a: string | null | undefined, b: string) =>
+  !!a && a.replace(/^@/, "").toLowerCase() === b.replace(/^@/, "").toLowerCase();
+/** The CLI's `match`: the two must agree. */
+export function matchChannels(
+  word: string,
+  channels: Named[],
+  sets: { name: string; channelIds: string[] }[],
+): string[] {
+  if (word === "all") return channels.map((c) => c.id);
+  if (channels.some((c) => c.id === word)) return [word];
+  const set = sets.find((x) => same(x.name, word));
+  if (set) return set.channelIds;
+  const found = word.startsWith("@")
+    ? channels.filter((c) => same(c.handle, word))
+    : ([
+        channels.filter((c) => c.provider === word),
+        channels.filter((c) => same(c.name, word) || same(c.handle, word)),
+      ].find((l) => l.length) ?? []);
+  if (found.length === 1) return [(found[0] as Named).id];
+  throw new Error(
+    found.length
+      ? `"${word}" matches ${found.length} channels: ${found.map((c) => `${c.id} (${c.provider} ${c.name})`).join(", ")}`
+      : `No channel matches "${word}"`,
+  );
+}
 
 export type UploadOptions = {
   name?: string;
@@ -300,6 +333,17 @@ export function createClient(options: ClientOptions = {}): Client {
         },
         o,
       );
+    },
+    async resolveChannels(words: string[]) {
+      const [channels, sets] = await Promise.all([
+        call("channels.list" as OperationId, { status: "active" }) as Promise<Named[]>,
+        (
+          call("channelSets.list" as OperationId) as Promise<
+            { name: string; channelIds: string[] }[]
+          >
+        ).catch(() => []),
+      ]);
+      return [...new Set(words.flatMap((w) => matchChannels(w, channels, sets)))];
     },
     async upload(file: Blob, { name, clientId }: { name?: string; clientId?: string } = {}) {
       const form = new FormData();
