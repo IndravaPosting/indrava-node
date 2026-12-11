@@ -1,6 +1,6 @@
 {
   "name": "@indrava/sdk",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Typed client for the Indrava API (social media scheduler). No runtime dependencies.",
   "license": "MIT",
   "keywords": ["indrava", "social-media", "scheduler", "api", "sdk"],

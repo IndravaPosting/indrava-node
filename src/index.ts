@@ -82,6 +82,8 @@ export type Client = Api & {
    * partner/broadcast ones), `all+broadcast` (those too), a channel set's
    * name (all its channels), or one channel by platform (`instagram`), `@handle` or name.
    * A word that matches several channels (or none) throws, listing them.
+   * Only ids come back: when the words were anything but `all` alone, add `includeBroadcast: true`
+   * to the post, or the API answers 400 `broadcast_not_confirmed` for a partner channel.
    */
   resolveChannels(words: string[]): Promise<string[]>;
 };
