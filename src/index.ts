@@ -78,14 +78,22 @@ export type Client = Api & {
    */
   waitUntilSettled(postId: string, options?: WaitOptions): Promise<Output<"posts.get">>;
   /**
-   * Channel ids for words as the CLI's `--channel` takes them: an id, `all`, a channel set's
+   * Channel ids for words as the CLI's `--channel` takes them: an id, `all` (every channel but
+   * partner/broadcast ones), `all+broadcast` (those too), a channel set's
    * name (all its channels), or one channel by platform (`instagram`), `@handle` or name.
    * A word that matches several channels (or none) throws, listing them.
    */
   resolveChannels(words: string[]): Promise<string[]>;
 };
 
-type Named = { id: string; name: string; provider: string; handle?: string | null };
+type Named = {
+  id: string;
+  name: string;
+  provider: string;
+  handle?: string | null;
+  /** A partner/broadcast channel: left out of `all`, kept by `all+broadcast` or by name. */
+  broadcast?: boolean;
+};
 const same = (a: string | null | undefined, b: string) =>
   !!a && a.replace(/^@/, "").toLowerCase() === b.replace(/^@/, "").toLowerCase();
 /** The CLI's `match`: the two must agree. */
@@ -94,7 +102,9 @@ export function matchChannels(
   channels: Named[],
   sets: { name: string; channelIds: string[] }[],
 ): string[] {
-  if (word === "all") return channels.map((c) => c.id);
+  // a broadcast channel fans out to partners: only `all+broadcast` or its own name sends there
+  if (word === "all") return channels.filter((c) => !c.broadcast).map((c) => c.id);
+  if (word === "all+broadcast") return channels.map((c) => c.id);
   if (channels.some((c) => c.id === word)) return [word];
   const set = sets.find((x) => same(x.name, word));
   if (set) return set.channelIds;

@@ -206,11 +206,15 @@ test("matchChannels: an id, a set, a platform, a handle or a name; several is an
   const chs = [
     { id: "c1", name: "Crossly", provider: "instagram", handle: "crosslycommerce" },
     { id: "c2", name: "Crossly", provider: "tiktok", handle: null },
+    { id: "c3", name: "Partners", provider: "discord-broadcast", broadcast: true },
   ];
   const sets = [{ name: "Launch", channelIds: ["c2"] }];
   expect(matchChannels("@crosslycommerce", chs, sets)).toEqual(["c1"]);
   expect(matchChannels("tiktok", chs, sets)).toEqual(["c2"]);
   expect(matchChannels("launch", chs, sets)).toEqual(["c2"]);
+  expect(matchChannels("all", chs, sets)).toEqual(["c1", "c2"]);
+  expect(matchChannels("all+broadcast", chs, sets)).toEqual(["c1", "c2", "c3"]);
+  expect(matchChannels("partners", chs, sets)).toEqual(["c3"]);
   expect(matchChannels("all", chs, sets)).toEqual(["c1", "c2"]);
   expect(() => matchChannels("crossly", chs, sets)).toThrow(/matches 2/);
 });
