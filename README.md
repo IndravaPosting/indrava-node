@@ -49,10 +49,17 @@ key can only save drafts.
 - Method names are the operation ids: `indrava.posts.save`, `indrava.analytics.overview`,
   and so on. `indrava.call("posts.get", { id })` calls by name; `OPERATIONS` lists all of them.
 - Path and query values and the JSON body go in one input object.
-- `indrava.pages("posts.list", { limit: 100 })` is an async iterator over a cursor-paged list.
-- `indrava.upload(blob, { name })` adds a file to the media library; use its `id` in `mediaIds`.
+- `indrava.pages("posts.list", { limit: 100 })` is an async iterator over a cursor-paged list
+  (it follows the `X-Next-Cursor` header).
+- `indrava.upload(blob, { name })` adds a file of up to 100 MB in one request; use its `id` in
+  `mediaIds`. `indrava.uploadFile(blob)` takes any size through the resumable upload and goes on
+  where it stopped (`resume: uploadId`). `indrava.importUrl(url)` adds a file from a public URL.
+- `indrava.waitUntilSettled(postId)` polls until the post is published, failed or partly
+  published; `indrava.waitForMedia(id)` until a file is in the library.
 - Send an `idempotency-key` header with `posts.save` so a retry returns the same post.
 - A refusal throws `IndravaError` with `status`, `code`, `data` and, on a 429, `retryAfter`.
+  A key without the scope an operation needs gets 403 `INSUFFICIENT_SCOPE`, with the missing
+  scope in `data.required`.
 
 ```ts
 import { IndravaError } from "@indrava/sdk";
@@ -61,6 +68,36 @@ try {
 } catch (e) {
   if (e instanceof IndravaError && e.status === 404) console.log("no such post");
 }
+```
+
+Large media, publish and wait:
+
+```ts
+import { openAsBlob } from "node:fs";
+
+const file = await indrava.uploadFile(await openAsBlob("video.mp4"), {
+  name: "video.mp4",
+  onProgress: ({ sent, size }) => console.log(`${sent}/${size}`),
+});
+const { id } = await indrava.posts.save(
+  {
+    parts: [{ text: "Launch day https://example.com", mediaIds: [file.id] }],
+    targets: [{ channelId: channels[0].id }],
+    action: "schedule",
+    scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+    standard: { links: { shorten: true } }, // short links are opt-in, per post or per target
+  },
+  { headers: { "idempotency-key": crypto.randomUUID() } },
+);
+const post = await indrava.waitUntilSettled(id); // targets carry remoteUrl, error, errorCode
+```
+
+Link settings (shortening is off unless the workspace turns it on):
+
+```ts
+const settings = await indrava.links.settings();
+await indrava.links.updateSettings({ shorten: true, utm: { source: "indrava" } });
+const { limits, credits } = await indrava.limits.channel({ id: channels[0].id });
 ```
 
 See [`examples/`](examples): list channels, schedule a post with media, list posts.

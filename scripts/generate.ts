@@ -56,11 +56,12 @@ export function typeOf(s: Schema | undefined): string {
       const fields = Object.entries(s.properties ?? {}).map(
         ([name, p]) => `${key(name)}${s.required?.includes(name) ? "" : "?"}: ${typeOf(p)}`,
       );
-      if (s.additionalProperties)
-        fields.push(
-          `[key: string]: ${s.additionalProperties === true ? "unknown" : typeOf(s.additionalProperties)}`,
-        );
-      return fields.length ? `{ ${fields.join("; ")} }` : "Record<string, unknown>";
+      const extra = s.additionalProperties
+        ? `Record<string, ${s.additionalProperties === true ? "unknown" : typeOf(s.additionalProperties)}>`
+        : "";
+      // named fields and extra keys of another type cannot share one index signature
+      if (fields.length && extra) return `({ ${fields.join("; ")} } & ${extra})`;
+      return fields.length ? `{ ${fields.join("; ")} }` : extra || "Record<string, unknown>";
     }
     default:
       return "unknown";

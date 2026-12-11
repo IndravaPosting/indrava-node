@@ -51,7 +51,40 @@ export type Client = Api & {
   ): AsyncGenerator<Output<K> extends (infer Item)[] ? Item : never>;
   /** Adds a file to the media library; the answer's `id` goes into a post part's `mediaIds`. */
   upload(file: Blob, options?: { name?: string; clientId?: string }): Promise<Output<"media.get">>;
+  /**
+   * Adds a file of any size through the resumable upload, piece by piece (straight to the
+   * storage where the server offers it), going on from where it stopped after a dropped
+   * connection. In Node, `fs.openAsBlob(path)` gives a Blob that is read as it is sent.
+   * `resume`: the `uploadId` of an upload started earlier (`onProgress` reports it).
+   */
+  uploadFile(file: Blob, options?: UploadOptions): Promise<Output<"media.get">>;
+  /** Adds a file from a public address (`POST /media/import`). */
+  importUrl(
+    url: string,
+    options?: Omit<Input<"media.importUrl">, "url">,
+  ): Promise<Output<"media.importUrl">>;
+  /** The file once the library has it: waits while `GET /media/{id}` answers 404. */
+  waitForMedia(id: string, options?: WaitOptions): Promise<Output<"media.get">>;
+  /**
+   * The post once every channel is done: published, failed, partly published, or a draft
+   * again after its `mediaAsync` files failed. Polls `GET /posts/{id}` with a growing pause;
+   * the targets carry `remoteUrl`, `error` and `errorCode`. Throws when `timeout` passes first.
+   */
+  waitUntilSettled(postId: string, options?: WaitOptions): Promise<Output<"posts.get">>;
 };
+
+export type UploadOptions = {
+  name?: string;
+  clientId?: string;
+  resume?: string;
+  onProgress?: (p: { uploadId: string; sent: number; size: number }) => void;
+  signal?: AbortSignal;
+};
+/** `timeout` in ms (default 10 minutes); the pause starts at `interval` ms (2 s) and grows to 30 s. */
+export type WaitOptions = { timeout?: number; interval?: number; signal?: AbortSignal };
+
+/** The statuses a post leaves only when a person acts. */
+const SETTLED = ["published", "failed", "partial"];
 
 export function createClient(options: ClientOptions = {}): Client {
   const env = typeof process === "undefined" ? {} : process.env;
@@ -59,11 +92,11 @@ export function createClient(options: ClientOptions = {}): Client {
   const token = options.token ?? env.INDRAVA_API_KEY;
   if (!token) throw new TypeError("No API key: pass `token` or set INDRAVA_API_KEY");
   const maxRetries = options.maxRetries ?? 2;
-  const raw = options.fetch ?? fetch;
+  const transport = options.fetch ?? fetch;
   // A 429 means nothing was done, so any request may be sent again after the wait the API names.
   const send: typeof fetch = async (url, init) => {
     for (let attempt = 0; ; attempt++) {
-      const res = await raw(url, init);
+      const res = await transport(url, init);
       const header = res.headers.get("retry-after");
       const wait = header === null ? Number.NaN : Number(header);
       if (res.status !== 429 || attempt >= maxRetries || !Number.isFinite(wait)) return res;
@@ -87,20 +120,48 @@ export function createClient(options: ClientOptions = {}): Client {
     throw error;
   }
 
-  async function call(id: OperationId, input?: unknown, opts: CallOptions = {}) {
+  async function raw(id: OperationId, input?: unknown, opts: CallOptions = {}) {
     const { method, path, body } = buildRequest(id, input as Record<string, unknown> | undefined);
-    return answer(
-      await send(`${origin}/api/v1${path}`, {
-        method,
-        headers: {
-          authorization: await bearer(),
-          ...(body && { "content-type": "application/json" }),
-          ...opts.headers,
-        },
-        body,
-        signal: opts.signal,
-      }),
-    );
+    return send(`${origin}/api/v1${path}`, {
+      method,
+      headers: {
+        authorization: await bearer(),
+        ...(body && { "content-type": "application/json" }),
+        ...opts.headers,
+      },
+      body,
+      signal: opts.signal,
+    });
+  }
+  const call = async (id: OperationId, input?: unknown, opts: CallOptions = {}) =>
+    answer(await raw(id, input, opts));
+
+  // the resumable upload lives outside /api/v1, beside /media/upload
+  async function uploads(path: string, init: RequestInit = {}) {
+    return send(`${origin}/media/uploads${path}`, {
+      ...init,
+      headers: { authorization: await bearer(), ...init.headers },
+    });
+  }
+  const pause = (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason);
+      const timer = setTimeout(resolve, ms);
+      const stop = () => {
+        clearTimeout(timer);
+        reject(signal?.reason);
+      };
+      signal?.addEventListener("abort", stop, { once: true });
+    });
+  /** Calls `poll` with a growing pause until it answers something, or `timeout` passes. */
+  async function waitFor<T>(what: string, poll: () => Promise<T | undefined>, o: WaitOptions) {
+    const until = Date.now() + (o.timeout ?? 600_000);
+    for (let wait = o.interval ?? 2000; ; wait = Math.min(wait * 1.5, 30_000)) {
+      const found = await poll();
+      if (found !== undefined) return found;
+      if (Date.now() + wait > until) throw new Error(`Timed out waiting for ${what}`);
+      await pause(wait, o.signal);
+    }
   }
 
   const extras = {
@@ -109,11 +170,130 @@ export function createClient(options: ClientOptions = {}): Client {
       const limit = input.limit ?? 100;
       let cursor = input.cursor;
       for (;;) {
-        const page = (await call(id, { ...input, limit, cursor })) as { id: string }[];
+        const res = await raw(id, { ...input, limit, cursor });
+        const page = (await answer(res)) as { id: string }[];
         yield* page;
-        if (page.length < limit) return;
-        cursor = page.at(-1)?.id;
+        // the server says where the next page starts; an older one only fills the page
+        const next = res.headers.get("x-next-cursor");
+        if (next) cursor = next;
+        else if (page.length < limit) return;
+        else cursor = page.at(-1)?.id;
       }
+    },
+    async uploadFile(file: Blob, o: UploadOptions = {}) {
+      const size = file.size;
+      let id = o.resume;
+      let offset = 0;
+      let chunkBytes = 16 * 1024 ** 2;
+      let direct = false;
+      if (id) {
+        const at = (await answer(await uploads(`/${id}`, { signal: o.signal }))) as {
+          offset: number;
+        };
+        offset = at.offset;
+        // a piece is 16 MB on every server so far; `direct` is found out on the first piece
+        direct = (await uploads(`/${id}/part?offset=${offset}`, { signal: o.signal })).ok;
+      } else {
+        const made = (await answer(
+          await uploads("", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name: o.name ?? (file as File).name ?? "upload",
+              size,
+              ...(o.clientId && { clientId: o.clientId }),
+            }),
+            signal: o.signal,
+          }),
+        )) as { id: string; chunkBytes: number; direct: boolean };
+        ({ id, chunkBytes, direct } = made);
+      }
+      const uploadId = id as string;
+      let failures = 0;
+      while (offset < size) {
+        const piece = file.slice(offset, offset + chunkBytes);
+        try {
+          if (direct) {
+            const { url } = (await answer(
+              await uploads(`/${uploadId}/part?offset=${offset}`, { signal: o.signal }),
+            )) as { url: string };
+            // a presigned address: our bearer must not go to the store
+            const put = await send(url, { method: "PUT", body: piece, signal: o.signal });
+            if (!put.ok)
+              throw new IndravaError(put.status, { message: "The storage refused a piece" });
+            offset += piece.size;
+          } else {
+            const res = await uploads(`/${uploadId}`, {
+              method: "PATCH",
+              headers: {
+                "upload-offset": String(offset),
+                "content-type": "application/offset+octet-stream",
+              },
+              body: piece,
+              signal: o.signal,
+            });
+            // 409: the server has more or less than we thought; it says how much
+            const body = (await res.json().catch(() => ({}))) as {
+              offset?: number;
+              message?: string;
+            };
+            if (!res.ok && res.status !== 409) throw new IndravaError(res.status, body);
+            offset = body.offset ?? offset;
+          }
+          failures = 0;
+        } catch (e) {
+          if (
+            o.signal?.aborted ||
+            (e instanceof IndravaError && e.status < 500 && e.status !== 429)
+          )
+            throw e;
+          if (++failures > 5) throw e;
+          await pause(1000 * 2 ** failures, o.signal);
+          // where the server is now: a piece that arrived before the line dropped is not sent again
+          offset = (
+            (await answer(await uploads(`/${uploadId}`, { signal: o.signal }))) as {
+              offset: number;
+            }
+          ).offset;
+        }
+        o.onProgress?.({ uploadId, sent: offset, size });
+      }
+      return answer(
+        await uploads(`/${uploadId}/complete`, { method: "POST", signal: o.signal }),
+      ) as Promise<Output<"media.get">>;
+    },
+    importUrl(url: string, options: Record<string, unknown> = {}) {
+      return call("media.importUrl" as OperationId, { ...options, url });
+    },
+    waitForMedia(id: string, o: WaitOptions = {}) {
+      return waitFor(
+        `media ${id}`,
+        async () => {
+          try {
+            return await call("media.get" as OperationId, { id });
+          } catch (e) {
+            if (e instanceof IndravaError && e.status === 404) return undefined;
+            throw e;
+          }
+        },
+        o,
+      );
+    },
+    waitUntilSettled(postId: string, o: WaitOptions = {}) {
+      return waitFor(
+        `post ${postId}`,
+        async () => {
+          const p = (await call("posts.get" as OperationId, { id: postId })) as {
+            status: string;
+            draftProblem?: unknown;
+          };
+          // a draft with a problem: its `mediaAsync` files could not be fetched
+          return SETTLED.includes(p.status) || (p.status === "draft" && p.draftProblem)
+            ? p
+            : undefined;
+        },
+        o,
+      );
     },
     async upload(file: Blob, { name, clientId }: { name?: string; clientId?: string } = {}) {
       const form = new FormData();
