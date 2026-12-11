@@ -15,6 +15,7 @@ type Schema = {
   properties?: Record<string, Schema>;
   required?: string[];
   additionalProperties?: boolean | Schema;
+  description?: string;
 };
 type Operation = {
   operationId: string;
@@ -23,7 +24,51 @@ type Operation = {
   requestBody?: { required?: boolean; content?: Record<string, { schema?: Schema }> };
   responses?: Record<string, { content?: Record<string, { schema?: Schema }> }>;
 };
-export type OpenApi = { paths: Record<string, Record<string, Operation>> };
+export type OpenApi = {
+  paths: Record<string, Record<string, Operation>>;
+  webhooks?: Record<string, unknown>;
+  components?: { schemas?: Record<string, Schema> };
+};
+
+/** `x_credits.low` -> `XCreditsLow`, the name the spec gives its schemas. */
+const pascal = (type: string) =>
+  type
+    .split(/[._]/)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join("");
+
+/** One payload type and one envelope per webhook event, and their union. */
+function webhookTypes(doc: OpenApi): string {
+  const types = Object.keys(doc.webhooks ?? {}).sort();
+  if (!types.length) return "";
+  const schemas = doc.components?.schemas ?? {};
+  const each = types.map((type) => {
+    const name = pascal(type);
+    const about = (schemas[`${name}Event`]?.description ?? type).replaceAll("*/", "");
+    return `/** ${about} */\nexport type ${name}Data = ${typeOf(schemas[`${name}Data`])};\n/** ${about} */\nexport type ${name}Event = WebhookEnvelope<${JSON.stringify(type)}, ${name}Data>;`;
+  });
+  return `
+/** Every event type a webhook can deliver. */
+export const WEBHOOK_EVENT_TYPES = ${JSON.stringify(types)} as const;
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+
+/** What every webhook delivers: \`data\` is the event's own payload. */
+export type WebhookEnvelope<T extends WebhookEventType, D> = {
+  id: string;
+  type: T;
+  /** ISO 8601 */
+  timestamp: string;
+  organization_id: string;
+  data: D;
+};
+
+${each.join("\n")}
+
+/** Any webhook event; narrow it with \`switch (event.type)\`. */
+export type WebhookEvent =
+${types.map((t) => `  | ${pascal(t)}Event`).join("\n")};
+`;
+}
 
 const key = (name: string) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
 
@@ -175,5 +220,5 @@ export type Call<K extends OperationId> = undefined extends Input<K>
 
 /** The operations as methods: \`client.posts.list({ limit: 20 })\`. */
 export type Api = ${print(tree, "")};
-`;
+${webhookTypes(doc)}`;
 }

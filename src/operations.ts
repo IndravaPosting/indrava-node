@@ -3059,3 +3059,241 @@ export type Api = {
     status: Call<"xCredits.status">;
   };
 };
+
+/** Every event type a webhook can deliver. */
+export const WEBHOOK_EVENT_TYPES = ["analytics.synced","approval.decided","approval.reminder","approval.requested","automation.triggered","channel.connected","channel.expiring","channel.needs_reauth","channel.paused","channel.removed","comment.mentioned","generation.finished","inbox.message_received","inbox.spike","media.job_finished","media.uploaded","message.received","post.cancelled","post.created","post.deleted","post.failed","post.media_ready","post.partial","post.published","post.recycled","post.reminder_due","post.rescheduled","post.scheduled","post.updated","publishing.paused","publishing.resumed","queue.low","queue.reminder","review.received","target.failed","target.metrics","target.processing","target.published","target.retrying","target.settled","target.staged","target.waiting_in_inbox","task.assigned","x_credits.low"] as const;
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+
+/** What every webhook delivers: `data` is the event's own payload. */
+export type WebhookEnvelope<T extends WebhookEventType, D> = {
+  id: string;
+  type: T;
+  /** ISO 8601 */
+  timestamp: string;
+  organization_id: string;
+  data: D;
+};
+
+/** Numbers of the platforms' own posts were refreshed. */
+export type AnalyticsSyncedData = { posts: number; channels: number };
+/** Numbers of the platforms' own posts were refreshed. */
+export type AnalyticsSyncedEvent = WebhookEnvelope<"analytics.synced", AnalyticsSyncedData>;
+/** A post was approved or rejected. */
+export type ApprovalDecidedData = { postId: string; decision: "approved" | "rejected"; actorId: string; note?: string };
+/** A post was approved or rejected. */
+export type ApprovalDecidedEvent = WebhookEnvelope<"approval.decided", ApprovalDecidedData>;
+/** A post waiting for approval is close to its time. */
+export type ApprovalReminderData = { postId: string; kind: string; approverIds: (string)[] };
+/** A post waiting for approval is close to its time. */
+export type ApprovalReminderEvent = WebhookEnvelope<"approval.reminder", ApprovalReminderData>;
+/** A post was submitted for approval. */
+export type ApprovalRequestedData = { postId: string; actorId: string };
+/** A post was submitted for approval. */
+export type ApprovalRequestedEvent = WebhookEnvelope<"approval.requested", ApprovalRequestedData>;
+/** An automation with the notify action was triggered. */
+export type AutomationTriggeredData = { automationId: string; name: string; trigger: string; postId?: string; targetId?: string; channelId?: string; url?: string };
+/** An automation with the notify action was triggered. */
+export type AutomationTriggeredEvent = WebhookEnvelope<"automation.triggered", AutomationTriggeredData>;
+/** A channel was connected or reconnected. */
+export type ChannelConnectedData = { channelId: string; provider: string; name: string; actorId?: string; inviteId?: string; clientId?: string | null };
+/** A channel was connected or reconnected. */
+export type ChannelConnectedEvent = WebhookEnvelope<"channel.connected", ChannelConnectedData>;
+/** A channel's access expires soon and must be reconnected before then. */
+export type ChannelExpiringData = { channelId: string; provider: string; expiresAt: string };
+/** A channel's access expires soon and must be reconnected before then. */
+export type ChannelExpiringEvent = WebhookEnvelope<"channel.expiring", ChannelExpiringData>;
+/** A channel's access expired and must be reconnected. */
+export type ChannelNeedsReauthData = { channelId: string; provider: string; reason?: string; postIds?: (string)[] };
+/** A channel's access expired and must be reconnected. */
+export type ChannelNeedsReauthEvent = WebhookEnvelope<"channel.needs_reauth", ChannelNeedsReauthData>;
+/** A channel was paused by a member. */
+export type ChannelPausedData = { channelId: string; provider: string; reason: string | null; actorId?: string };
+/** A channel was paused by a member. */
+export type ChannelPausedEvent = WebhookEnvelope<"channel.paused", ChannelPausedData>;
+/** A channel was removed. */
+export type ChannelRemovedData = { channelId: string; provider: string; actorId?: string };
+/** A channel was removed. */
+export type ChannelRemovedEvent = WebhookEnvelope<"channel.removed", ChannelRemovedData>;
+/** A member was mentioned in a comment or note. */
+export type CommentMentionedData = { actorId: string; postId?: string; commentId?: string; mentionedIds?: (string)[]; noteId?: string; userId?: string };
+/** A member was mentioned in a comment or note. */
+export type CommentMentionedEvent = WebhookEnvelope<"comment.mentioned", CommentMentionedData>;
+/** An AI image, voice or video generation finished or failed. */
+export type GenerationFinishedData = { kind: string; jobId: string; status: string; error: string | null; mediaIds: (string)[] };
+/** An AI image, voice or video generation finished or failed. */
+export type GenerationFinishedEvent = WebhookEnvelope<"generation.finished", GenerationFinishedData>;
+/** Someone replied to or mentioned one of your channels. */
+export type InboxMessageReceivedData = { conversationId: string; messageId: string; channelId: string; provider: string; kind: "reply" | "mention"; author: string; text: string; url?: string };
+/** Someone replied to or mentioned one of your channels. */
+export type InboxMessageReceivedEvent = WebhookEnvelope<"inbox.message_received", InboxMessageReceivedData>;
+/** A channel received far more messages than usual this hour. */
+export type InboxSpikeData = { channelId: string; count: number; usual: number };
+/** A channel received far more messages than usual this hour. */
+export type InboxSpikeEvent = WebhookEnvelope<"inbox.spike", InboxSpikeData>;
+/** A media job (watermark, clip, conversion) finished or failed. */
+export type MediaJobFinishedData = { kind: string; jobId: string; status: string; error: string | null; mediaIds: (string)[] };
+/** A media job (watermark, clip, conversion) finished or failed. */
+export type MediaJobFinishedEvent = WebhookEnvelope<"media.job_finished", MediaJobFinishedData>;
+/** A file was added to the media library. */
+export type MediaUploadedData = { mediaId: string; name: string; mime: string; size: number; actorId?: string };
+/** A file was added to the media library. */
+export type MediaUploadedEvent = WebhookEnvelope<"media.uploaded", MediaUploadedData>;
+/** A private message arrived on one of your channels. */
+export type MessageReceivedData = { conversationId: string; channelId: string; provider: string; threadId: string; author: string; text: string; mediaUrls: (string)[]; at: string };
+/** A private message arrived on one of your channels. */
+export type MessageReceivedEvent = WebhookEnvelope<"message.received", MessageReceivedData>;
+/** A scheduled post was cancelled and taken off the calendar. */
+export type PostCancelledData = { postId: string; actorId?: string };
+/** A scheduled post was cancelled and taken off the calendar. */
+export type PostCancelledEvent = WebhookEnvelope<"post.cancelled", PostCancelledData>;
+/** A post was saved for the first time, as a draft or scheduled. */
+export type PostCreatedData = { postId: string; status: string; actorId?: string };
+/** A post was saved for the first time, as a draft or scheduled. */
+export type PostCreatedEvent = WebhookEnvelope<"post.created", PostCreatedData>;
+/** A post was deleted. */
+export type PostDeletedData = { postId: string; status: string; actorId?: string };
+/** A post was deleted. */
+export type PostDeletedEvent = WebhookEnvelope<"post.deleted", PostDeletedData>;
+/** A post finished with at least one channel failed. */
+export type PostFailedData = { postId: string; errorCode?: string };
+/** A post finished with at least one channel failed. */
+export type PostFailedEvent = WebhookEnvelope<"post.failed", PostFailedData>;
+/** The files of a post created with mediaAsync were imported and the post was saved as asked. */
+export type PostMediaReadyData = { postId: string; status: string };
+/** The files of a post created with mediaAsync were imported and the post was saved as asked. */
+export type PostMediaReadyEvent = WebhookEnvelope<"post.media_ready", PostMediaReadyData>;
+/** A post published on some channels and failed on others. */
+export type PostPartialData = { postId: string; published: number; failed: number };
+/** A post published on some channels and failed on others. */
+export type PostPartialEvent = WebhookEnvelope<"post.partial", PostPartialData>;
+/** Every channel of a post was published. */
+export type PostPublishedData = { postId: string };
+/** Every channel of a post was published. */
+export type PostPublishedEvent = WebhookEnvelope<"post.published", PostPublishedData>;
+/** A copy of a post was queued by evergreen recycling or a content list. */
+export type PostRecycledData = { postId: string; originalId?: string; listId?: string; itemId?: string };
+/** A copy of a post was queued by evergreen recycling or a content list. */
+export type PostRecycledEvent = WebhookEnvelope<"post.recycled", PostRecycledData>;
+/** A post for a reminder-only channel is due to be posted by hand. */
+export type PostReminderDueData = { postId: string; targetId: string; channelId: string; clientId: string | null; label: string; userIds: (string)[] };
+/** A post for a reminder-only channel is due to be posted by hand. */
+export type PostReminderDueEvent = WebhookEnvelope<"post.reminder_due", PostReminderDueData>;
+/** A post waiting for approval was moved to another time. */
+export type PostRescheduledData = { postId: string; scheduledAt: string; actorId?: string };
+/** A post waiting for approval was moved to another time. */
+export type PostRescheduledEvent = WebhookEnvelope<"post.rescheduled", PostRescheduledData>;
+/** A post was scheduled or rescheduled. */
+export type PostScheduledData = { postId: string; scheduledAt: string; actorId?: string };
+/** A post was scheduled or rescheduled. */
+export type PostScheduledEvent = WebhookEnvelope<"post.scheduled", PostScheduledData>;
+/** A post's text, channels or time were changed. */
+export type PostUpdatedData = { postId: string; status: string; actorId?: string };
+/** A post's text, channels or time were changed. */
+export type PostUpdatedEvent = WebhookEnvelope<"post.updated", PostUpdatedData>;
+/** Publishing was paused for the workspace or a client. */
+export type PublishingPausedData = { pauseId: string; clientId: string | null; by: string; reason: string | null };
+/** Publishing was paused for the workspace or a client. */
+export type PublishingPausedEvent = WebhookEnvelope<"publishing.paused", PublishingPausedData>;
+/** Publishing was resumed after a pause. */
+export type PublishingResumedData = { pauseId: string; clientId: string | null; by: string; overdue: string; handled: number };
+/** Publishing was resumed after a pause. */
+export type PublishingResumedEvent = WebhookEnvelope<"publishing.resumed", PublishingResumedData>;
+/** A channel's queue or content list is running low. */
+export type QueueLowData = { listId?: string; channelId?: string; channel: string; queued: number; below: number };
+/** A channel's queue or content list is running low. */
+export type QueueLowEvent = WebhookEnvelope<"queue.low", QueueLowData>;
+/** A channel is behind its weekly posting goal with the week nearly over. */
+export type QueueReminderData = { channelId: string; channel: string; goal: unknown; published: number; scheduled: number; streakWeeks: number };
+/** A channel is behind its weekly posting goal with the week nearly over. */
+export type QueueReminderEvent = WebhookEnvelope<"queue.reminder", QueueReminderData>;
+/** A new review arrived on one of your channels. */
+export type ReviewReceivedData = { channelId: string; provider: string; reviewId: string; author: string; rating?: number; text: string; url?: string };
+/** A new review arrived on one of your channels. */
+export type ReviewReceivedEvent = WebhookEnvelope<"review.received", ReviewReceivedData>;
+/** Publishing a post to one channel failed for good. */
+export type TargetFailedData = { postId: string; targetId: string; channelId: string; error: string; errorCode?: string; retriable?: boolean };
+/** Publishing a post to one channel failed for good. */
+export type TargetFailedEvent = WebhookEnvelope<"target.failed", TargetFailedData>;
+/** New numbers arrived for a post published to one channel. */
+export type TargetMetricsData = { postId: string; targetId: string; channelId: string; likes: number; reposts: number; replies: number; impressions: number | null; clicks: number | null; at: string };
+/** New numbers arrived for a post published to one channel. */
+export type TargetMetricsEvent = WebhookEnvelope<"target.metrics", TargetMetricsData>;
+/** A post's video started uploading to one channel. */
+export type TargetProcessingData = { postId: string; targetId: string; channelId: string; part: number };
+/** A post's video started uploading to one channel. */
+export type TargetProcessingEvent = WebhookEnvelope<"target.processing", TargetProcessingData>;
+/** A post was published to one channel. */
+export type TargetPublishedData = { postId: string; targetId: string; channelId: string; url?: string; remoteUrl?: string; remoteId?: string; warning?: string; warnings?: ({ code: string; message: string; partIndex: number })[]; commentError?: { code: string; message: string } };
+/** A post was published to one channel. */
+export type TargetPublishedEvent = WebhookEnvelope<"target.published", TargetPublishedData>;
+/** Publishing to one channel failed and will be tried again. */
+export type TargetRetryingData = { postId: string; targetId: string; channelId: string; errorCode?: string; retryAt?: string };
+/** Publishing to one channel failed and will be tried again. */
+export type TargetRetryingEvent = WebhookEnvelope<"target.retrying", TargetRetryingData>;
+/** A channel finished processing a published post and its final link is known. */
+export type TargetSettledData = { postId: string; targetId: string; channelId: string; url?: string; remoteId?: string; commentError?: { code: string; message: string } };
+/** A channel finished processing a published post and its final link is known. */
+export type TargetSettledEvent = WebhookEnvelope<"target.settled", TargetSettledData>;
+/** A post's video was uploaded ahead of time and goes public at the post's time. */
+export type TargetStagedData = { postId: string; targetId: string; channelId: string; scheduledAt: string };
+/** A post's video was uploaded ahead of time and goes public at the post's time. */
+export type TargetStagedEvent = WebhookEnvelope<"target.staged", TargetStagedData>;
+/** A post was sent to the TikTok inbox and waits for the person to post it in the app. */
+export type TargetWaitingInInboxData = { postId: string; targetId: string; channelId: string; remoteId?: string };
+/** A post was sent to the TikTok inbox and waits for the person to post it in the app. */
+export type TargetWaitingInInboxEvent = WebhookEnvelope<"target.waiting_in_inbox", TargetWaitingInInboxData>;
+/** A task on a post was assigned to a member. */
+export type TaskAssignedData = { postId: string; taskId: string; assigneeId: string; actorId: string };
+/** A task on a post was assigned to a member. */
+export type TaskAssignedEvent = WebhookEnvelope<"task.assigned", TaskAssignedData>;
+/** The X credits balance is below what the next 7 days of scheduled X posts cost. */
+export type XCreditsLowData = { left: number; needed: number; currency: "USD" };
+/** The X credits balance is below what the next 7 days of scheduled X posts cost. */
+export type XCreditsLowEvent = WebhookEnvelope<"x_credits.low", XCreditsLowData>;
+
+/** Any webhook event; narrow it with `switch (event.type)`. */
+export type WebhookEvent =
+  | AnalyticsSyncedEvent
+  | ApprovalDecidedEvent
+  | ApprovalReminderEvent
+  | ApprovalRequestedEvent
+  | AutomationTriggeredEvent
+  | ChannelConnectedEvent
+  | ChannelExpiringEvent
+  | ChannelNeedsReauthEvent
+  | ChannelPausedEvent
+  | ChannelRemovedEvent
+  | CommentMentionedEvent
+  | GenerationFinishedEvent
+  | InboxMessageReceivedEvent
+  | InboxSpikeEvent
+  | MediaJobFinishedEvent
+  | MediaUploadedEvent
+  | MessageReceivedEvent
+  | PostCancelledEvent
+  | PostCreatedEvent
+  | PostDeletedEvent
+  | PostFailedEvent
+  | PostMediaReadyEvent
+  | PostPartialEvent
+  | PostPublishedEvent
+  | PostRecycledEvent
+  | PostReminderDueEvent
+  | PostRescheduledEvent
+  | PostScheduledEvent
+  | PostUpdatedEvent
+  | PublishingPausedEvent
+  | PublishingResumedEvent
+  | QueueLowEvent
+  | QueueReminderEvent
+  | ReviewReceivedEvent
+  | TargetFailedEvent
+  | TargetMetricsEvent
+  | TargetProcessingEvent
+  | TargetPublishedEvent
+  | TargetRetryingEvent
+  | TargetSettledEvent
+  | TargetStagedEvent
+  | TargetWaitingInInboxEvent
+  | TaskAssignedEvent
+  | XCreditsLowEvent;

@@ -7,8 +7,14 @@ import {
   type Output,
 } from "./operations.ts";
 
-export type { Api, CallOptions, Input, OperationId, Operations, Output } from "./operations.ts";
-export { buildRequest, OPERATIONS } from "./operations.ts";
+export { buildRequest, OPERATIONS, WEBHOOK_EVENT_TYPES } from "./operations.ts";
+export type * from "./operations.ts";
+export {
+  type VerifyOptions,
+  verifyWebhook,
+  type WebhookHeaders,
+  WebhookVerificationError,
+} from "./webhooks.ts";
 
 export const DEFAULT_BASE_URL = "https://api.indrava.net";
 

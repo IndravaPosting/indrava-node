@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 (2026-12-11)
+
+- Typed webhook events: `WebhookEvent` (a union narrowed by `type`), one `<Name>Event` and
+  `<Name>Data` per event type, `WEBHOOK_EVENT_TYPES`.
+- `verifyWebhook(rawBody, headers, secret)`: checks the Standard Webhooks signature and answers
+  the typed event.
+
 ## 0.2.1
 
 - `GET /links/domains/{host}/setup`: the setup snippets for a short-link domain (proxy or redirect).

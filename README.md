@@ -102,6 +102,22 @@ const { limits, credits } = await indrava.limits.channel({ id: channels[0].id })
 
 See [`examples/`](examples): list channels, schedule a post with media, list posts.
 
+## Webhooks
+
+```ts
+import { verifyWebhook } from "@indrava/sdk";
+
+// rawBody: the exact request body, before JSON parsing
+const event = await verifyWebhook(rawBody, request.headers, process.env.INDRAVA_WEBHOOK_SECRET!);
+switch (event.type) {
+  case "post.published":
+    console.log(event.data); // typed as PostPublishedData
+}
+```
+
+It throws `WebhookVerificationError` when the signature, the timestamp (5 minutes' tolerance)
+or a header is wrong.
+
 ## Develop
 
 ```sh
