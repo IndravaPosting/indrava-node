@@ -61,7 +61,7 @@ export { finalSummary, timedOut, watchPost } from "./watch.ts";
 export { hasOffset, resolveAt, showAt, type When } from "./when.ts";
 
 /** Sent as `User-Agent` (a browser ignores it): `indrava-sdk-js/<version>`, then `userAgent`. Kept equal to package.json by a test. */
-export const VERSION = "0.8.0";
+export const VERSION = "0.8.1";
 
 /** The statuses a post leaves only when a person acts. */
 const SETTLED = ["published", "failed", "partial"];
@@ -485,7 +485,7 @@ export {
   type PreparedBroadcast,
   prepareBroadcast,
 } from "./broadcast-prepare.ts";
-export { type PreviewPart, previewBroadcast, sendBroadcast } from "./broadcast-send.ts";
+export { type PreviewPart, previewBroadcast, sendBody, sendBroadcast } from "./broadcast-send.ts";
 export type {
   Block,
   BlockButton,

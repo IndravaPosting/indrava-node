@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- `sendBody(prepared, settings?)`: the POST /posts body `sendBroadcast` makes of a prepared file. `campaign.create` takes `post` (that body): the campaign sends the file as `broadcast send` would, held servers later as posts of their own. A campaign block's `endsAt: null` (or `"none"`) means no end (`campaignConfig` gives `lengthHours: null`).
+
 ## 0.8.0
 
 - Campaigns: `client.campaign.create / update / list / status / timeline / logs / diff / export / move / pause / resume / cancel / undoEdit / hold / release / add / remove / confirm / reject / snooze` (singular; `client.campaigns` is unchanged; REST `/campaigns...`; every write takes `dryRun`), `client.servers.hold / holds / find`, `client.calendar.list`, `client.notifications.subscribe / subscriptions / unsubscribe` beside the existing `notifications.*` operations.

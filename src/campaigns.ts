@@ -43,6 +43,8 @@ export type CampaignInput = CampaignWrite & {
   at: string;
   tz?: string;
   config?: Obj;
+  /** a broadcast file prepared as `broadcast send` posts it (`postBody`): the campaign sends that, held servers later as waves of their own */
+  post?: Obj;
   clientId?: string | null;
 };
 export type CampaignRow = {
@@ -87,7 +89,8 @@ export function campaignConfig(block: CampaignBlock = {}, startsAt?: Date): Obj 
   const sp = block.spread;
   if (sp) out.spread = { minutes: sp.minutes, ...(sp.order && { order: sp.order }) };
   if (block.hold?.length) out.holds = block.hold;
-  if (block.endsAt && startsAt)
+  if (block.endsAt === null || block.endsAt === "none") out.lengthHours = null;
+  else if (block.endsAt && startsAt)
     out.lengthHours = Math.max(1, Math.ceil((+new Date(block.endsAt) - +startsAt) / 3_600_000));
   return out;
 }

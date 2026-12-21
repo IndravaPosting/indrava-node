@@ -44,7 +44,7 @@ export const editSummary = (results: EditResult[]) => {
 };
 
 /** The edit-all body of one of the file's edits; its files only when it changes them. */
-const wholePart = (
+export const wholePart = (
   m: Manifest,
   { part: partIndex, change }: Manifest["edits"][number],
   files: Files,

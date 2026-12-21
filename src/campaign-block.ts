@@ -12,7 +12,8 @@ export type CampaignHold = {
 export type CampaignBlock = {
   name?: string;
   at?: string;
-  endsAt?: string;
+  /** null or "none": no end (the window stays open) */
+  endsAt?: string | null;
   tz?: string;
   hold?: CampaignHold[];
   confirm?: {
@@ -72,7 +73,7 @@ export function checkCampaign(v: unknown): void {
     throw new InputError(`campaign: unknown ${odd.join(", ")} (it takes ${KEYS.join(", ")})`);
   const tz = typeof c.tz === "string" ? c.tz : "UTC";
   for (const k of ["at", "endsAt"]) {
-    if (c[k] === undefined) continue;
+    if (c[k] === undefined || (k === "endsAt" && (c[k] === null || c[k] === "none"))) continue;
     try {
       parseWhen(String(c[k]), { tz });
     } catch (e) {

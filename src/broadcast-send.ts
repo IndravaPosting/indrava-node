@@ -2,7 +2,7 @@
 import { type Caller, op } from "./broadcast-call.ts";
 import { fillCode, previewCode } from "./broadcast-codes.ts";
 import type { MediaFile } from "./broadcast-html.ts";
-import { type Confirm, type Follow, scheduleLater } from "./broadcast-live.ts";
+import { type Confirm, type Follow, scheduleLater, wholePart } from "./broadcast-live.ts";
 import { checkBroadcast, fileLinkProblems, planOf, type Server } from "./broadcast-plan.ts";
 import {
   type BroadcastHost,
@@ -12,6 +12,40 @@ import {
 import { idempotencyKey, postBody, wirePart } from "./broadcast-wire.ts";
 import { InputError } from "./errors.ts";
 import { wireThemes } from "./themes.ts";
+
+/**
+ * The POST /posts body a send makes of a prepared file (no action, time or key yet). The base goes
+ * out with its themes: the server picks the theme when the post sends, so a scheduled one gets
+ * that day's (`theme` here overrides the file's choice, e.g. "auto" for a campaign).
+ */
+export function sendBody(
+  r: PreparedBroadcast,
+  settings: Record<string, unknown> = {},
+  o: { later?: boolean } = {},
+) {
+  const { base } = r;
+  const themed = base.themes
+    ? { themes: wireThemes(base, r.files), theme: base.theme ?? "auto" }
+    : {};
+  const body = postBody(base, base.parts, r.to, r.files, { ...themed, ...settings });
+  // a campaign's post carries the file's timed edits and replies: the server makes them for each
+  // post it sends (the start and every late wave), `at` read per server ("+7d", "end+30m", a time)
+  if (!o.later) return body;
+  return {
+    ...body,
+    edits: r.m.edits.filter((e) => e.at).map((e) => ({ at: e.at, ...wholePart(r.m, e, r.files) })),
+    replies: r.m.replies
+      .filter((x) => x.at)
+      .map((x) => {
+        const b = postBody(r.m, [x.message], r.to, r.files, {
+          ...x.settings,
+          replyPartIndex: x.part,
+          codes: undefined,
+        }) as { parts: unknown; targets: { settings: unknown }[] };
+        return { at: x.at, parts: b.parts, settings: b.targets[0]?.settings };
+      }),
+  };
+}
 
 /** `at`: the day to show or send as (a theme is picked by it); `theme`: a name, "auto" or "none". */
 type RunOptions = { test?: boolean; vars?: Record<string, string>; at?: Date; theme?: string };
@@ -47,16 +81,8 @@ export async function sendBroadcast(
   const test = r.to.test;
   const reach = check.servers.reduce((n, s) => n + s.picked.length, 0);
   if (!test) await options.confirm?.(`This sends ${r.m.name} to ${reach} real partners.`);
-  // the base goes out with its themes: the server picks the theme when the post sends, so a scheduled one gets that day's
-  const { base } = r;
-  const themed = base.themes
-    ? { themes: wireThemes(base, r.files), theme: base.theme ?? "auto" }
-    : {};
   // --again: a new set of codes under new keys
-  const body = postBody(base, base.parts, r.to, r.files, {
-    ...themed,
-    ...(again && { codesAgain: true }),
-  });
+  const body = sendBody(r, again ? { codesAgain: true } : {});
   const { id } = await op<{ id: string }>(client, "posts.save", {
     ...body,
     // the same content again on purpose (only a send takes it, not a check)
