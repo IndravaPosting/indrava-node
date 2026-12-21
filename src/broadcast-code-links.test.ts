@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { codeLinkProblems, valueLinkProblems } from "./broadcast-plan.ts";
+import { codeLinkProblems, fileLinkProblems, valueLinkProblems } from "./broadcast-plan.ts";
 import type { Part } from "./broadcast-types.ts";
 
 const part = {
@@ -37,4 +37,21 @@ test("a link or button from a {value.x} that renders empty stops the plan, namin
   expect(valueLinkProblems([{ id: "x", text: "[a]({partner.link})" } as unknown as Part])).toEqual(
     [],
   );
+});
+
+test("the plan's file check: a NOTAURL or empty {value.x} link fails, a real https one passes", () => {
+  const file = (text: string) =>
+    ({
+      parts: [{ id: "card", text, media: [], embeds: [], buttons: [], look: {} }],
+      edits: [],
+      replies: [],
+      values: { shop: "https://crossly.net/shop" },
+    }) as never;
+  expect(fileLinkProblems(file("[Claim it]({value.coupon_code|NOTAURL})"), [])).toEqual([
+    "part card: link address is not http(s) (NOTAURL) ({value.coupon_code}): Discord would refuse the message",
+  ]);
+  expect(fileLinkProblems(file("[Claim it]({value.no_such_link|})"), [])[0]).toMatch(
+    /renders empty \(\{value\.no_such_link\}\)/,
+  );
+  expect(fileLinkProblems(file("[Shop]({value.shop})"), [])).toEqual([]);
 });

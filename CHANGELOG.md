@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- `plan` and `preview` refuse a link or button address made of `{value.x}` that renders empty or not http(s), its default included (`{value.coupon_code|NOTAURL}`, `{value.no_such_link|}`), naming the part and the variable. 0.4.3 had the check but never ran it.
+
 ## 0.4.3
 
 - `preview --test --mint` makes a fresh test code when the file's earlier one failed (a provider timeout left it failed, and it was reused every time).

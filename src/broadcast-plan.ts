@@ -7,7 +7,7 @@ import {
   type PreparedBroadcast,
   prepareBroadcast,
 } from "./broadcast-prepare.ts";
-import type { Part } from "./broadcast-types.ts";
+import type { Manifest, Part } from "./broadcast-types.ts";
 import { isCard, postBody } from "./broadcast-wire.ts";
 import { fillIn } from "./codes-live.ts";
 
@@ -151,7 +151,7 @@ export async function checkBroadcast(
   const codes = await suggestCodes(client, m, group.id, to.test);
   problems.push(...codeLines(codes).problems);
   problems.push(
-    ...codeLinkProblems(m.parts, codes).map((message) => ({ message, severity: "error" })),
+    ...[...fileLinkProblems(m, codes)].map((message) => ({ message, severity: "error" })),
   );
   const pings = plans.flatMap((d, i) =>
     (d.pings ?? []).map((x) => ({ part: m.parts[i]?.id ?? String(i), ...x })),
@@ -262,4 +262,10 @@ export function valueLinkProblems(parts: Part[], values: Record<string, unknown>
       );
     }
   return out;
+}
+
+/** The plan's link errors for a whole file: every message it can send (parts, edits, replies). */
+export function fileLinkProblems(m: Manifest, codes: Suggested[]): string[] {
+  const all = [...m.parts, ...m.edits.map((e) => e.change), ...m.replies.map((r) => r.message)];
+  return [...codeLinkProblems(all, codes), ...valueLinkProblems(all, m.values)];
 }

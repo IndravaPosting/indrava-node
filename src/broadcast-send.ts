@@ -3,7 +3,7 @@ import { type Caller, op } from "./broadcast-call.ts";
 import { fillCode, previewCode } from "./broadcast-codes.ts";
 import type { MediaFile } from "./broadcast-html.ts";
 import { type Confirm, type Follow, scheduleLater } from "./broadcast-live.ts";
-import { checkBroadcast, planOf, type Server } from "./broadcast-plan.ts";
+import { checkBroadcast, fileLinkProblems, planOf, type Server } from "./broadcast-plan.ts";
 import {
   type BroadcastHost,
   type PreparedBroadcast,
@@ -160,7 +160,11 @@ export async function previewBroadcast(
       };
     }),
   );
-  const missing = parts.flatMap((s) => s.missing.map((k) => `part ${s.id}: {${k}} has no value`));
+  const missing = [
+    ...parts.flatMap((s) => s.missing.map((k) => `part ${s.id}: {${k}} has no value`)),
+    // a link or button address that renders empty or not http(s): Discord would refuse the message
+    ...fileLinkProblems(r.m, suggested ? [suggested] : []),
+  ];
   return {
     partner: key,
     /** the partner's name and picture, for drawing the page */
