@@ -2,6 +2,7 @@
 import { type Caller, op } from "./broadcast-call.ts";
 import type { Manifest } from "./broadcast-types.ts";
 import { InputError } from "./errors.ts";
+import { splitBraces } from "./pattern.ts";
 
 type Problem =
   | { message?: string; code?: string; server?: string; level?: "error" | "warn" }
@@ -183,14 +184,15 @@ export function fillCode<T>(value: T, s: Suggested | undefined): T {
     "code.deal": s.deal ?? undefined,
     "code.endsAt": end?.toISOString(),
   };
-  const text = JSON.stringify(value).replace(
-    /\{(code(?:\.\w+)?)(?::([tTdDfFsSR]))?(?:\|[^{}"]*)?\}/g,
-    (whole, key: string, style?: string) => {
-      const v = known[key];
-      if (!v) return whole;
-      const out = style && end ? `<t:${Math.floor(+end / 1000)}:${style}>` : v;
+  const text = splitBraces(JSON.stringify(value))
+    .map((t) => {
+      if (typeof t === "string") return t;
+      const m = /^(code(?:\.\w+)?)(?::([tTdDfFsSR]))?(?:\|[^"]*)?$/.exec(t.expr);
+      const v = m && known[m[1] as string];
+      if (!m || !v) return `{${t.expr}}`;
+      const out = m[2] && end ? `<t:${Math.floor(+end / 1000)}:${m[2]}>` : v;
       return JSON.stringify(out).slice(1, -1);
-    },
-  );
+    })
+    .join("");
   return JSON.parse(text) as T;
 }

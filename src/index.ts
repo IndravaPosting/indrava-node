@@ -51,7 +51,7 @@ export type { When } from "./when.ts";
 export { hasOffset, resolveAt, showAt } from "./when.ts";
 
 /** Sent as `User-Agent` (a browser ignores it): `indrava-sdk-js/<version>`, then `userAgent`. Kept equal to package.json by a test. */
-export const VERSION = "0.3.2";
+export const VERSION = "0.3.3";
 
 /** The statuses a post leaves only when a person acts. */
 const SETTLED = ["published", "failed", "partial"];
@@ -536,7 +536,10 @@ export {
   verifyCodeProviderSignature,
 } from "./code-provider.ts";
 export {
+  CODE_MAX,
+  CODE_WORD,
   type CodesAnswer,
+  codeWordProblem,
   groupNamed,
   type PatternOptions,
   parseServerCodes,
@@ -580,6 +583,7 @@ export {
   renderPattern,
   renderText,
   seasonOf,
+  splitBraces,
 } from "./pattern.ts";
 export {
   WEBHOOK_EVENT_TYPES,

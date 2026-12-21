@@ -140,18 +140,27 @@ export async function rolesFromVariable(
   client: Api,
   variable: string,
   name: string,
-  o: { default?: boolean } = {},
+  o: { default?: boolean; removeVariable?: boolean } = {},
 ): Promise<RolesAnswer> {
   checkRole(name);
   const r = await client.request<{ set: string[]; skipped: string[] }>(
     "POST",
     "/broadcasts/partners/roles/from-variable",
-    { variable, name, default: o.default ?? false },
+    {
+      variable,
+      name,
+      default: o.default ?? false,
+      ...(o.removeVariable && { removeVariable: true }),
+    },
+  );
+  const names = new Map(
+    (await partners(client)).map((p) => [p.id, p.key ? `${p.name} (${p.key})` : p.name]),
   );
   return {
     data: r,
     lines: [
-      `Set ${name} on ${r.set.length} partners`,
+      `Set ${name} on ${r.set.length} partners${o.removeVariable ? `, removed ${variable}` : ""}`,
+      ...r.set.map((id) => `  ${names.get(id) ?? id}`),
       ...(r.skipped.length ? [`${r.skipped.length} had no ${variable}`] : []),
     ],
   };

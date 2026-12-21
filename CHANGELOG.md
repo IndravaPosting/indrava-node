@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+- `CODE_WORD`, `CODE_MAX` and `codeWordProblem`: the one code-word rule (A-Z, 0-9, 1 to 12), also used by the API.
+- `setServerCodes` checks every row with that rule and for duplicates, names the server on the row, takes `onlyMissing` and `set` (per-server exceptions), and answers `[{serverKey, serverName, old, new, status, error}]`.
+- `rolesFromVariable` names the partners it set and takes `removeVariable`.
+
 ## 0.3.2
 
 - `VERSION` (and the User-Agent) said 0.3.0 in 0.3.1; it now matches the package, and a test keeps them in step.

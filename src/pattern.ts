@@ -44,7 +44,54 @@ const bad = (message: string): never => {
   throw Object.assign(new Error(message), { code: "bad_pattern" });
 };
 
-const TOKEN = /\{([A-Za-z0-9_.:]+)((?:\|[^{}|]*)*)\}/g;
+const HEAD = /^[A-Za-z0-9_.:-]+(?:\||$)/;
+
+/**
+ * The ONE tokenizer for `{expr}`: text and expressions, with a nested `{...}` kept inside its
+ * expression ("{a|default:{b|slug}}"). A `{` that does not start an expression stays text;
+ * `strict` makes one that never closes an error that quotes it.
+ */
+export function splitBraces(s: string, strict = false): (string | { expr: string })[] {
+  const out: (string | { expr: string })[] = [];
+  let text = "";
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== "{") {
+      text += s[i];
+      continue;
+    }
+    let depth = 0;
+    let j = i;
+    for (; j < s.length; j++) {
+      if (s[j] === "{") depth++;
+      else if (s[j] === "}" && --depth === 0) break;
+    }
+    const closed = j < s.length;
+    if (!closed && strict) bad(`Unclosed { in ${s.slice(i)}`);
+    if (!closed || !HEAD.test(s.slice(i + 1, j))) {
+      text += "{";
+      continue;
+    }
+    if (text) out.push(text);
+    text = "";
+    out.push({ expr: s.slice(i + 1, j) });
+    i = j;
+  }
+  if (text) out.push(text);
+  return out;
+}
+
+/** Splits at the `|` outside any nested braces. */
+const splitTop = (e: string) => {
+  const out = [""];
+  let depth = 0;
+  for (const ch of e) {
+    if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    if (ch === "|" && depth === 0) out.push("");
+    else out[out.length - 1] += ch;
+  }
+  return out;
+};
 // no 0 O 1 I: a code is read aloud and typed by hand
 const RAND = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
@@ -254,7 +301,7 @@ function varValue(name: string, arg: string | undefined, c: PatternCtx, z: Tempo
   return user ? (c.values?.[user[1] as string] ?? "") : undefined;
 }
 
-function modify(raw: string, mods: string[]): { text: string; lower: boolean } {
+function modify(raw: string, mods: string[], codeMax = false): { text: string; lower: boolean } {
   let text = raw;
   let lower = false;
   for (const m of mods) {
@@ -262,8 +309,14 @@ function modify(raw: string, mods: string[]): { text: string; lower: boolean } {
     const arg = rest.join(":");
     if (k === "upper") lower = false;
     else if (k === "lower") lower = true;
-    else if (k === "first" || k === "max") text = text.slice(0, Math.max(0, Number(arg) || 0));
-    else if (k === "slug")
+    else if (k === "first" || k === "max") {
+      // in a code only letters and digits count, so "{x|slug|max:12}" is 12 characters of the code
+      let left = Math.max(0, Number(arg) || 0);
+      let i = 0;
+      for (; i < text.length && left > 0; i++)
+        if (!codeMax || /[A-Za-z0-9]/.test(text[i] as string)) left--;
+      text = text.slice(0, i);
+    } else if (k === "slug")
       text = text
         .normalize("NFKD")
         .toLowerCase()
@@ -292,6 +345,37 @@ function modify(raw: string, mods: string[]): { text: string; lower: boolean } {
   return { text, lower };
 }
 
+const MOD_NAMES = /^(upper|lower|slug|initials|stripDigits|(first|max|default|trimEnd|replace):)/;
+
+/** One expression: the variable, its modifiers, and a `default:` that may hold more expressions. */
+function evalExpr(
+  expr: string,
+  c: PatternCtx,
+  z: Temporal.ZonedDateTime,
+  bare: boolean,
+  code = !bare,
+) {
+  const [head = "", ...mods] = splitTop(expr);
+  const [name = "", arg] = head.split(":");
+  const raw = varValue(name, arg, c, z);
+  if (raw === undefined) return bad(`Unknown variable {${head}}`);
+  return modify(
+    raw,
+    mods.map((m) => {
+      // "{value.x|20}": a bare word after | is the default, as in the numbers of a program
+      if ((bare || m.startsWith("{")) && !MOD_NAMES.test(m)) m = `default:${m}`;
+      return m.startsWith("default:") ? `default:${nested(m.slice(8), c, z, code)}` : m;
+    }),
+    code,
+  );
+}
+
+// inside a default the bare-word fallback grammar applies: "{value.b|NONE}"
+const nested = (s: string, c: PatternCtx, z: Temporal.ZonedDateTime, code: boolean): string =>
+  splitBraces(s)
+    .map((t) => (typeof t === "string" ? t : evalExpr(t.expr, c, z, true, code).text))
+    .join("");
+
 /** Renders a pattern for one server/partner; the variables are what each {…} became. */
 export function renderPattern(
   pattern: string,
@@ -303,28 +387,32 @@ export function renderPattern(
   const z = zoned(ctx.at, ctx.timezone);
   const variables: Record<string, string> = {};
   const parts: Part[] = [];
-  let last = 0;
   const lit = (s: string) => {
     const t = alnum(s, extra).toUpperCase();
     if (t) parts.push({ text: t, cut: false });
   };
-  for (const m of pattern.matchAll(TOKEN)) {
-    lit(pattern.slice(last, m.index));
-    last = m.index + m[0].length;
-    const [name = "", arg] = (m[1] as string).split(":");
-    const raw = varValue(name, arg, ctx, z);
-    if (raw === undefined) bad(`Unknown variable {${m[1]}}`);
-    const { text, lower } = modify(raw as string, (m[2] ?? "").split("|").slice(1));
-    const safe = alnum(text, extra);
-    const out = lower ? safe.toLowerCase() : safe.toUpperCase();
-    variables[m[1] as string] = out;
+  for (const t of splitBraces(pattern, true)) {
+    if (typeof t === "string") {
+      lit(t);
+      continue;
+    }
+    const head = splitTop(t.expr)[0] as string;
+    let r: { text: string; lower: boolean };
+    try {
+      r = evalExpr(t.expr, ctx, z, false);
+    } catch (e) {
+      return bad(`${(e as Error).message} (in {${t.expr}})`);
+    }
+    const name = head.split(":")[0] as string;
+    const safe = alnum(r.text, extra);
+    const out = r.lower ? safe.toLowerCase() : safe.toUpperCase();
+    variables[head] = out;
     // rand, seq and hash must stay whole: they are what makes a code unique
     parts.push({
       text: out,
       cut: !/^(?:rand|seq|hash)$/.test(name) && !/^(?:year|yy|mm|mmyy|dd)$/.test(name),
     });
   }
-  lit(pattern.slice(last));
   let over = parts.reduce((n, p) => n + p.text.length, 0) - max;
   while (over > 0) {
     const widest = parts
@@ -344,24 +432,16 @@ export function renderPattern(
  */
 export function renderText(text: string, ctx: PatternCtx): string {
   const z = zoned(ctx.at, ctx.timezone);
-  return text.replace(TOKEN, (_m, full: string, mods: string) => {
-    const [name = "", arg] = full.split(":");
-    try {
-      const raw = varValue(name, arg, ctx, z);
-      // "{value.x|20}": a bare word after | is the default, as in the numbers of a program
-      const m = mods
-        .split("|")
-        .slice(1)
-        .map((x) =>
-          /^(upper|lower|slug|initials|stripDigits|(first|max|default|trimEnd|replace):)/.test(x)
-            ? x
-            : `default:${x}`,
-        );
-      return raw === undefined ? "" : modify(raw, m).text;
-    } catch {
-      return "";
-    }
-  });
+  return splitBraces(text)
+    .map((t) => {
+      if (typeof t === "string") return t;
+      try {
+        return evalExpr(t.expr, ctx, z, true).text;
+      } catch {
+        return "";
+      }
+    })
+    .join("");
 }
 
 /**

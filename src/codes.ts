@@ -118,6 +118,14 @@ export async function tryPattern(
   };
 }
 
+/** The code word rule the API enforces too: A-Z and 0-9, 1 to 12 characters. */
+export const CODE_MAX = 12;
+export const CODE_WORD = /^[A-Z0-9]{1,12}$/;
+export function codeWordProblem(code: string): string | null {
+  if (code.length > CODE_MAX) return `longer than ${CODE_MAX} characters`;
+  return CODE_WORD.test(code) ? null : "only letters A-Z and digits 0-9 (1 to 12 characters)";
+}
+
 export type ServerCode = { serverKey: string; codePrefix: string | null };
 
 /** `serverKey,code` lines (a `serverKey` header and blank lines are skipped; `none` clears). `label` names the file in the error. */
@@ -142,6 +150,10 @@ export type ServerCodesOptions = {
   group?: string;
   /** render only; nothing is saved */
   dryRun?: boolean;
+  /** with `from`: leave servers that already have a code word alone */
+  onlyMissing?: boolean;
+  /** per-server exceptions (serverKey -> CODE, null clears), applied over the render in the same call */
+  set?: Record<string, string | null>;
 };
 
 /** Old -> new code word for each server; saved only without `dryRun`, and only when none is refused. */
@@ -151,32 +163,74 @@ export async function setServerCodes(client: Api, o: ServerCodesOptions): Promis
     ? groups.find((x) => x.id === o.group || x.name.toLowerCase() === o.group?.toLowerCase())
     : undefined;
   if (o.group && !g) throw new InputError(`No group named ${o.group}`);
-  const rows = await client.broadcasts.servers.renderCodes({
-    ...(o.from ? { expression: o.from } : { codes: o.codes }),
+  const sets = Object.entries(o.set ?? {});
+  const explicit =
+    o.codes ??
+    (o.from ? undefined : sets.map(([serverKey, codePrefix]) => ({ serverKey, codePrefix })));
+  const rendered = await client.broadcasts.servers.renderCodes({
+    ...(explicit ? { codes: explicit } : { expression: o.from as string }),
     ...(g && { groupId: g.id }),
   });
-  const refused = rows.filter((r) => r.problem || r.clash || (o.from && !r.new));
-  const lines = rows.map(
+  const unknown = sets.filter(([k]) => !rendered.some((r) => r.serverKey === k)).map(([k]) => k);
+  if (unknown.length) throw new InputError(`--set: no such server ${unknown.join(", ")}`);
+  const rows = rendered.map((r) => {
+    const own = o.set && Object.hasOwn(o.set, r.serverKey);
+    if (own)
+      return {
+        ...r,
+        new: o.set?.[r.serverKey] ?? null,
+        problem: null,
+        clash: null,
+        unchanged: r.old === (o.set?.[r.serverKey] ?? null),
+      };
+    if (o.onlyMissing && r.old)
+      return { ...r, new: r.old, problem: null, clash: null, unchanged: true, kept: true };
+    return r;
+  });
+  // the API's own rule, per row, and one word per server
+  const seen = new Map<string, string>();
+  const checked = rows.map((r) => {
+    let problem = r.problem;
+    if (r.new && !problem) {
+      problem = codeWordProblem(r.new) ? `${r.new}: ${codeWordProblem(r.new)}` : null;
+      const twin = seen.get(r.new);
+      if (!problem && twin && twin !== r.serverKey) problem = `${r.new}: also the word of ${twin}`;
+      seen.set(r.new, twin ?? r.serverKey);
+    }
+    return { ...r, problem };
+  });
+  const bad = (r: (typeof checked)[number]) =>
+    !!r.problem ||
+    !!r.clash ||
+    (!!o.from && !r.new && !(o.set && Object.hasOwn(o.set, r.serverKey)));
+  const refused = checked.filter(bad);
+  const lines = checked.map(
     (r) =>
       `${r.serverKey}\t${r.old ?? "(none)"} -> ${r.new ?? "(none)"}${r.unchanged ? "\t(same)" : ""}${r.problem ? `\tERROR ${r.problem}` : ""}${r.clash ? `\tERROR duplicate: ${r.clash}` : ""}`,
   );
+  const todo = checked
+    .filter((r) => !r.unchanged)
+    .map((r) => ({ serverKey: r.serverKey, codePrefix: r.new }));
+  const report = (saved: boolean) =>
+    checked.map((r) => ({
+      serverKey: r.serverKey,
+      serverName: r.name,
+      old: r.old,
+      new: r.new,
+      status: bad(r) ? "error" : r.unchanged ? "same" : saved ? "saved" : "would change",
+      error: r.problem ?? (r.clash ? `duplicate: ${r.clash}` : bad(r) ? "no code rendered" : null),
+    }));
   if (refused.length)
     return {
-      data: { servers: rows, saved: false },
+      data: report(false),
       lines: [...lines, `${refused.length} refused: nothing saved`],
       code: 1,
     };
   if (o.dryRun)
     return {
-      data: { servers: rows, saved: false },
-      lines: [...lines, `${rows.length} servers, nothing saved (add --yes)`],
+      data: report(false),
+      lines: [...lines, `${checked.length} servers, nothing saved (add --yes)`],
     };
-  const todo = rows
-    .filter((r) => !r.unchanged)
-    .map((r) => ({ serverKey: r.serverKey, codePrefix: r.new }));
   if (todo.length) await client.broadcasts.servers.bulkUpdate({ codes: todo });
-  return {
-    data: { servers: rows, saved: true },
-    lines: [...lines, `${todo.length} code words saved`],
-  };
+  return { data: report(true), lines: [...lines, `${todo.length} code words saved`] };
 }
