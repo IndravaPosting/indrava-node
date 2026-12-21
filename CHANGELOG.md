@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0
+
+API changelog entries it covers: "2026-12-21 (round 4)" (named partner roles, `pinged` on sends) and
+"2026-12-21 (round 3)" (code programs, fallback codes, `scheduled-edits`), plus the round 6 entry for
+the added examples. Operations were not removed.
+
+- Breaking: `@indrava/sdk/testing` moved to `@indrava/testing`. The server adapters moved too:
+  `@indrava/fastify`, `@indrava/express` and `@indrava/hono` (the `/fastify`, `/express`, `/hono` and
+  `/node` subpaths are gone). The root now exports `createReceiver` (raw body and headers in,
+  `{ status, body, headers }` out: verify, replay refusal, dispatch), `toNodeHandler`, and
+  `signWebhook` / `signCodeProviderRequest`.
+
+- `file({ name, group, vars }).codes(...).part(id, {...}).edit(...).reply(...)`: a typed builder over the
+  broadcast file types; `.build()`, `.validate()`, `.plan(client)`, `.preview(client)`, `.send(client)` call
+  the same code a YAML file uses. A `{name}` in a part's `text` that is neither one of the file's `vars`
+  nor a name Indrava fills in (`partner.`, `server.`, `value.`, `code`, ...) does not compile.
+- `@indrava/sdk/testing`: `createMockClient(handlers, helpers, { errors, delays })` throws a given error
+  or waits per operation (a `timeout` or `signal` of the call ends the wait), records each call's
+  `context` (`calls[i].context`), and `recordedFixtures()` returns each operation's last answer with
+  secret-looking fields stripped; `request` takes the options-object form. `webhookDelivery(type,
+  secret, data?)` signs a fixture of any event, and `WEBHOOK_FIXTURES` has one for every event.
+- `FIXTURES` for `broadcasts.codes.list`, `broadcasts.partners.list` (named roles),
+  `broadcasts.sends.list` (`pinged`) and `broadcasts.live.scheduledEdits.list` now come from realistic
+  examples in the API's response schemas (`apps/api/src/responses/broadcast-examples.ts`), so the OpenAPI
+  document shows them too. Run `node --env-file=.env scripts/api-docs.ts` to regenerate `fixtures.ts`.
+
 ## 0.3.3
 
 - `CODE_WORD`, `CODE_MAX` and `codeWordProblem`: the one code-word rule (A-Z, 0-9, 1 to 12), also used by the API.

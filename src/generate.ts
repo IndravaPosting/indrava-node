@@ -202,6 +202,8 @@ export type CallOptions = {
   headers?: Record<string, string>;
   /** Sent as \`Idempotency-Key\`; makes a write safe to retry. Honoured by posts.save and members.invite. */
   idempotencyKey?: string;
+  /** Anything (a trace id, a feature name): handed back to \`onRequest\`, \`onResponse\` and \`onRetry\` for this call. */
+  context?: unknown;
   /** Milliseconds before the call fails with code TIMEOUT. */
   timeout?: number;
   /** Overrides the client's retry policy for this call; false turns it off. */

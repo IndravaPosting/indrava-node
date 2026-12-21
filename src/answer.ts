@@ -1,7 +1,8 @@
+import type { Meta } from "./client-types.ts";
 import { IndravaError } from "./errors.ts";
 
 /** The parsed body of an OK answer, else throws the API's error. */
-export async function answer(res: Response) {
+export async function answer(res: Response, meta?: Meta) {
   const text = await res.text();
   let body: Record<string, unknown> | undefined;
   try {
@@ -27,6 +28,7 @@ export async function answer(res: Response) {
     },
     res.url || undefined,
   );
+  Object.assign(error, meta);
   const wait = Number(res.headers.get("retry-after"));
   if (res.status === 429 && Number.isFinite(wait)) error.retryAfter = wait;
   throw error;

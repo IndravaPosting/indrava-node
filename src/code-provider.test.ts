@@ -83,3 +83,10 @@ test("the handler verifies, dispatches and turns a thrown refusal into an error 
   expect((await call(mint("A1"), "t=1,v1=00")).status).toBe(401);
   expect(await (await call(body)).json()).toEqual({ status: "ok" });
 });
+
+test("bytes, a bare header and a rotation list verify", () => {
+  const h = signCodeProviderBody("new", body, now);
+  expect(verifyCodeProviderSignature(Buffer.from(body), h, ["new", "old"], { now })).toEqual({
+    ok: true,
+  });
+});

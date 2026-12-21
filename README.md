@@ -123,8 +123,28 @@ const indrava = createClient({
 });
 ```
 
-- `baseUrl` defaults to `$INDRAVA_BASE_URL`, else `https://api.indrava.net`; `token` to `$INDRAVA_API_KEY`;
-  `maxRetries` (0 turns the 429 retry off) is `retry: { max }`.
+- `baseUrl` defaults to `$INDRAVA_API_URL`, else `$INDRAVA_BASE_URL`, else `https://api.indrava.net`; a
+  trailing `/api/v1` is dropped, so the address from the docs works. `token` defaults to `$INDRAVA_API_KEY`.
+- Without a `fetch` option the client uses `globalThis.fetch`, looked up at each call, so
+  `vi.stubGlobal("fetch", ...)` after `createClient` is honoured.
+- `retry` is the one retry option (`retry: false` never retries); `maxRetries` is shorthand for
+  `retry: { max }`, and when both name a maximum `retry.max` wins. A per-call `retry` replaces the client's.
+- Every call takes `{ context, timeout, signal, retry, idempotencyKey, headers }`. `context` (any JSON) comes
+  back in `onRequest`, `onResponse` and `onRetry(line, info)` for that call only. `onResponse` info also has
+  `attempts` and `final: true` on the last attempt (once per call); `client.request` info has `operationId`
+  when method and path match an operation. `timeout` and `signal` abort the fetch; a timeout is
+  `IndravaError` code `TIMEOUT`, status 0.
+- `client.raw.call(id, input, options)` and `client.raw.request(method, path, options)` answer
+  `{ data, status, headers, requestId, durationMs, attempts }`; an `IndravaError` has `requestId`,
+  `attempts`, `durationMs`, `method`, `pathTemplate`.
+- `client.request(method, path, { query, body, headers, context, signal, timeout })`: `query` values are
+  string, number, boolean or string[] (the key repeats), `undefined` is dropped. The positional
+  `request(method, path, body, headers)` keeps its third argument as the body, except a plain object
+  with `body` or `query`, which is options (so a body `{ headers: 1 }` is a body). The explicit form is
+  one object: `client.request({ method, path, query, body, headers, context, signal, timeout })`.
+- `client.safe.*` never throws: a refusal, `TIMEOUT` (status 0), `NETWORK`, `ABORTED`
+  (the caller's `signal` aborted) and `INPUT` (an `InputError`, nothing sent) all come back as
+  `{ ok: false, error }` (`Result<T>`). `unwrapOr(result, fallback)` and `isNotFound(error)` are the helpers.
 - `client.broadcastFile.plan|preview|send|diff|apply|edit|reply|unsend|export|validate`: a file is a
   parsed object, or a path when `createClient` got a `fileHost` (`read`, `parse`, `stringify`, `resolve`,
   `dirname`, `isAbsolute`, `extname`, `home`, `isFile`, `upload`; the CLI's is in `apps/cli/src/manifest.ts`).
@@ -211,6 +231,39 @@ Types: `BroadcastFile`, `FilePart`, `FileEdit`, `FileReply` (the file as written
 `Reply` (as read); `Block` / `BlockOf<"gallery">` (cards, keyed by kind), `Embed`, `Button`; `CodeProgram`,
 `Override`, `Window`, `Discount`, `Limits`, `Mint`, `Persist`, `Remind`, `FileCodes`.
 
+The types are checked against the validator: `FILE_KEYS` (in `broadcast-file.ts`) lists every key `plan` accepts,
+and a test fails for one the types do not name. A part (and a reply) takes `ping` (`"default"`, `"none"` or role
+names; `["giveaway|main"]` pings the first role the partner has), `settings.pingOverrides` gives some partners a
+different `ping` (first match wins), a block takes `showIf`, `text` takes conditional text `{?code}Use {code}{/}`,
+and `codes.mint.fallbackDeal` is what `{code.deal}` says for a fallback code.
+
+### Helpers on the client: codes, live posts, roles, jobs, stats
+
+```ts
+import { partnerBrand, LIVE_CODE_STATES, fallbackOf } from "@indrava/sdk";
+
+partnerBrand(partner); // { logoUrl, displayName, color: "#rrggbb" | null, website, source: "brand" | "server" | null }
+await client.codes.forPost({ postId, serverKey: "wolves", live: true }); // newest usable code (minted|bound|active|expiring) or null
+fallbackOf(partner, file.codes, { serverKey, group }); // { code, url, deal } | null: the fallback a send would give
+await client.live.setValues(postId, { winner: "Ann" }, { perPartner }); // { values, perPartner, nextEditAt }
+await client.live.closeAt(postId, "2026-12-24T18:00:00Z", { parts: [{ text: "Ended" }] }); // idempotent: { edit, created }
+await client.live.reply(postId, 0, "Winner: Ann", { ping: ["main"] });
+await client.live.sends(postId); // per partner and part: jumpUrl, clicks, pinged
+await client.stats.post(postId); // per partner: parts (sent, clicks, pinged), codesMinted, redeemed; and totals
+await client.roles.ensure(partner, { name: "giveaway", id: "123", default: false }); // a call only when it differs
+await client.roles.check(); // the partner check (job, waited for): per partner, each role ok | missing | not_mentionable | unknown
+await client.servers.setCodes(
+  { from: "{server.name|slug|max:12}", only: "missing" },
+  { dryRun: true },
+); // the CLI --json rows
+const { jobId } = await client.broadcasts.partners.refresh({});
+await client.waitForJob(jobId, { timeout: 120_000, onProgress: (p) => console.log(p.state) });
+```
+
+`Partner` is the type of a `partners.list` row, with typed `roles`; `guildId` and `channelId` are null until the
+partner check has read them (null means "not checked yet"). `waitForJob` knows the partner check, invite lookup,
+webhook check and media jobs (`kind` says which when you know it, else each route is tried) and throws when the job failed.
+
 ## Receiving code provider calls
 
 A webhook code provider gets signed `POST`s (see the code provider page). `codeProviderHandler` is a whole
@@ -237,15 +290,53 @@ export default {
 `verifyCodeProviderSignature(rawBody, headers, secret)` answers `{ ok: true }` or `{ ok: false, reason }`
 (`missing_header`, `bad_header`, `stale`, `mismatch`).
 
-## Testing your code (`@indrava/sdk/testing`)
+## Server adapters and `onWebhook`
+
+`createReceiver` (in `@indrava/sdk`), `toNodeHandler` and the packages `@indrava/fastify`, `@indrava/express` and `@indrava/hono`
+receive both webhooks and code provider calls: raw body kept,
+signature verified against one secret or a list (rotation), handler picked by event type or action, 401 for a bad
+signature, 409 for a replay (same `webhook-id`, or same `t`+signature), 500 when your handler throws (so it is retried).
 
 ```ts
-import {
-  createMockClient,
-  FIXTURES,
-  signCodeProviderRequest,
-  signWebhook,
-} from "@indrava/sdk/testing";
+import { indravaHono } from "@indrava/hono"; // @indrava/fastify (register it), @indrava/express; toNodeHandler is in @indrava/sdk
+
+app.post(
+  "/indrava",
+  indravaHono({
+    webhookSecret: [process.env.WH_NEW, process.env.WH_OLD],
+    webhooks: { "code.redeemed": (data) => shop.record(data) },
+    codeProviderSecret: process.env.CODE_SECRET,
+    codeProvider: { mint: ({ code }) => ({ code: code.suggested }) },
+  }),
+);
+```
+
+Any other server: `const receive = createReceiver({ webhookSecret, webhooks, codeProviderSecret, codeProvider, replayStore })`,
+then `const { status, body, headers } = await receive(rawBody, requestHeaders)`. Or `onWebhook(client?, { "post.published": (data, event, client) => ... })` gives
+`(event) => Promise<boolean>`, and `createDedupe({ ttlMs, max, store })` gives an atomic `seen(key)`. Replays are remembered in memory per process; behind several servers pass a shared store, true meaning already seen:
+
+```ts
+indravaHono({
+  /* ... */ replayStore: {
+    seen: async (k, ttl) => (await redis.set(`indrava:${k}`, 1, { NX: true, EX: ttl })) === null,
+    forget: (k) => redis.del(`indrava:${k}`),
+  },
+});
+```
+`verifyCodeProviderSignature` takes the body as a string or `Buffer`, headers as a bag or the bare header value, and a secret or a list.
+`@indrava/testing` has `signWebhook` and `WEBHOOK_FIXTURES` (an example `data` for every event type).
+
+## Caching reads
+
+`createClient({ cache: { ttlMs: 30_000, errorTtlMs: 5_000, staleOnErrorMs: 60_000, max: 500, operations: { "partners.list": { ttlMs: 5_000 }, "me.get": false } } })`
+caches GET operations only. Parallel identical reads share one HTTP call, a stale answer is revalidated with `If-None-Match`
+where the API sends an ETag (partners, clients, brand kit, branding), and 5xx/429 are never remembered.
+`client.cache.clear()` forgets everything (`clear("partners.")` by operation prefix). Off unless `cache` is given.
+
+## Testing your code (`@indrava/testing`, `npm i -D @indrava/testing`)
+
+```ts
+import { createMockClient, FIXTURES, signCodeProviderRequest, signWebhook } from "@indrava/testing";
 
 const client = createMockClient({
   "posts.get": (input) => ({ ...FIXTURES["posts.get"], id: input.id }), // a function, or a plain answer
@@ -261,3 +352,36 @@ the second argument. `FIXTURES` holds one example answer per operation (required
 the OpenAPI document). `await signWebhook(secret, body)` returns the `webhook-id`, `webhook-timestamp` and
 `webhook-signature` headers of a workspace webhook delivery; `await signCodeProviderRequest(secret, body)` the
 `x-indrava-signature` value of a request to your code provider.
+
+### Mocks with context, errors and delays; webhook deliveries; recorded fixtures
+
+```ts
+const client = createMockClient(
+  { "broadcasts.codes.list": FIXTURES["broadcasts.codes.list"] },
+  {},
+  { errors: { "posts.get": { status: 503 } }, delays: { "broadcasts.codes.list": 50 } },
+);
+await client.broadcasts.codes.list({}, { context: { trace: "t1" } });
+client.calls[0].context; // { trace: "t1" }; a `timeout` shorter than the delay fails with TIMEOUT
+client.recordedFixtures(); // the last answer per operation, fields like apiKey/token/secret replaced
+const { body, headers } = await webhookDelivery("code.redeemed", secret, { code: "X" });
+```
+
+`WEBHOOK_FIXTURES` has one example `data` for every event type. See the
+[server integration guide](https://indrava.forumulate.com/docs/server-integration).
+
+## Writing a broadcast file in code
+
+```ts
+import { file } from "@indrava/sdk";
+
+const f = file({ name: "Sale", group: "Partners", vars: { sale: "winter" } })
+  .codes({ provider: "shop" })
+  .part("promo", { text: "The {sale} sale: {code}", ping: "none" })
+  .edit("last", { at: "2027-01-10T09:00:00Z", part: "promo", patch: { text: "Last day" } });
+f.validate(); // offline
+await f.plan(client, { test: true }); // also preview(client, ...) and send(client, ...)
+```
+
+`{name}` of a part's `text` must be a key of `vars` or a name Indrava fills in (`partner.*`, `server.*`,
+`value.*`, `code*`, `run.*` ...) or it does not compile; the rest is checked by `validate()`.

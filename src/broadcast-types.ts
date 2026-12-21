@@ -72,7 +72,7 @@ export type Mint = {
   fallbackCode?: string;
   /** a fallback with variables, per partner ("{value.coupon_code}"); wins over fallbackCode */
   fallback?: string;
-  /** {code.deal} for a fallback code, with variables; else discount.note */
+  /** what `{code.deal}` says for a fallback code, with variables ("{value.deal|10% off}"); else `discount.note` */
   fallbackDeal?: string;
   /** a static or pool provider that gives the code when the main mint gives up */
   fallbackProviderId?: string;
@@ -164,6 +164,10 @@ export type Manifest = {
 
 /** A message's own words: what a part, a patch and a reply share. */
 export type FileMessage = {
+  /**
+   * The words, with variables (`{partner.name}`, `{value.x|fallback}`, `{code}`, `{code.deal}`)
+   * and conditional text: `{?code}Use {code}{/}` shows only for a partner that has a `code`.
+   */
   text?: string;
   embed?: Embed | string;
   embeds?: (Embed | string)[];
@@ -180,6 +184,29 @@ export type FileMessage = {
   senderName?: string;
   senderAvatarUrl?: string;
   files?: string | string[];
+  /** who the message pings at each partner: its default roles, none, or role names (see `Ping`) */
+  ping?: Ping;
+  [other: string]: unknown;
+};
+/**
+ * "default" (the partner's default roles), "none", or role names / chains: `["giveaway|main"]`
+ * pings the first role the partner has; "here" and "everyone" are allowed.
+ */
+export type Ping = "default" | "none" | string[];
+/** A different `ping` for some partners (`settings.pingOverrides`): the first entry that matches wins. */
+export type PingOverride = {
+  group?: string;
+  partner?: string;
+  server?: string;
+  tag?: string;
+  ping: Ping;
+};
+/** The file's `settings`: what a target takes. Other keys pass through to the API. */
+export type FileSettings = {
+  ping?: Ping;
+  pingOverrides?: PingOverride[];
+  /** the live values the post starts with */
+  values?: Record<string, string | number>;
   [other: string]: unknown;
 };
 export type FilePart = FileMessage & {
@@ -218,7 +245,7 @@ export type BroadcastFile = {
   codes?: FileCodes;
   vars?: Record<string, string | number | boolean>;
   liveValues?: Obj;
-  settings?: Obj;
+  settings?: FileSettings;
   parts: FilePart[];
   edits?: FileEdit[];
   replies?: FileReply[];

@@ -20,7 +20,11 @@ export type ErrorCode =
   | "INTERNAL_SERVER_ERROR"
   | "BAD_GATEWAY"
   | "TIMEOUT"
-  | "NETWORK";
+  | "NETWORK"
+  /** Only from `client.safe.*`: the caller's own `signal` aborted the call (status 0). */
+  | "ABORTED"
+  /** Only from `client.safe.*`: the input could not be sent (an `InputError`, no request made; status 0). */
+  | "INPUT";
 
 /** The API refused or failed. `code` is the API's own (`FORBIDDEN`, `PLAN_LIMIT_REACHED`, ...). */
 export class IndravaError extends Error {
@@ -31,6 +35,14 @@ export class IndravaError extends Error {
   url?: string;
   /** Seconds to wait, on a 429. */
   retryAfter?: number;
+  /** The `x-request-id` of the answer, to quote to support. */
+  requestId?: string;
+  /** HTTP attempts made (retries included). */
+  attempts?: number;
+  durationMs?: number;
+  method?: string;
+  /** `/posts/{id}`, when the call was an operation. */
+  pathTemplate?: string;
   constructor(
     status: number,
     body: { code?: string; message?: string; data?: unknown },
@@ -77,3 +89,14 @@ export class InputError extends Error {
     this.name = "InputError";
   }
 }
+
+/** A call that did not throw: `{ ok: true, data }` or `{ ok: false, error }` (what `client.safe.*` answers). */
+export type Result<T> = { ok: true; data: T } | { ok: false; error: IndravaError };
+
+/** The data of a `Result`, or `fallback` when it failed. */
+export const unwrapOr = <T, F = T>(result: Result<T>, fallback: F): T | F =>
+  result.ok ? result.data : fallback;
+
+/** A 404 (`NOT_FOUND`): the thing is not there, as against the call failing. */
+export const isNotFound = (error: unknown): boolean =>
+  isIndravaError(error) && (error.status === 404 || error.code === "NOT_FOUND");

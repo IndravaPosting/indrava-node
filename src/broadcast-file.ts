@@ -29,7 +29,11 @@ export const LOOK =
   );
 export const POLL = ["pollOptions", "pollMultiple", "pollDurationMinutes"];
 const WORDS = ["text", "embed", "embeds", "buttons", ...LOOK];
-const KEYS = {
+/**
+ * Every key the validator takes, by level: the one list `broadcast-types.ts` is checked
+ * against (broadcast-types.test.ts fails for a key the types do not name).
+ */
+export const FILE_KEYS = {
   manifest:
     "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings".split(
       " ",
@@ -37,10 +41,28 @@ const KEYS = {
   part: ["id", "media", "delay", "liveValues", "poll", ...WORDS],
   edit: ["id", "at", "part", "patch"],
   reply: ["id", "at", "part", "link", "mentions", "media", "partnerPings", ...WORDS],
+  button: ["label", "url", "emoji", "disabled"],
+  poll: ["question", "answers", "duration", "multiple"],
+  link: ["button", "text"],
 };
+const KEYS = FILE_KEYS;
 /** Filled in by Indrava for each partner: a manifest's own `vars` may not take these names. */
-const SERVER =
-  /^(partner|server|value|group|campaign|workspace|reply|run|code|snippet|emoji|date|time)([.:]|$)/;
+export const FILLED = [
+  "partner",
+  "server",
+  "value",
+  "group",
+  "campaign",
+  "workspace",
+  "reply",
+  "run",
+  "code",
+  "snippet",
+  "emoji",
+  "date",
+  "time",
+] as const;
+const SERVER = new RegExp(`^(${FILLED.join("|")})([.:]|$)`);
 export const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
 function only(o: Obj, keys: string[], where: string): void {
@@ -189,7 +211,7 @@ export function loadBroadcastFile(
   const buttons = (v: unknown, where: string): Button[] =>
     list(v, `${where}: buttons`).map((b, i) => {
       const o = object(b, `${where}: button ${i + 1}`);
-      only(o, ["label", "url", "emoji", "disabled"], `${where}: button ${i + 1}`);
+      only(o, KEYS.button, `${where}: button ${i + 1}`);
       if (!(o.label || o.emoji) || !o.url)
         throw new InputError(`${where}: button ${i + 1} needs a url, and a label or an emoji`);
       return {
@@ -205,7 +227,7 @@ export function loadBroadcastFile(
     if (o.blocks !== undefined && (o.embed !== undefined || o.embeds !== undefined))
       throw new InputError(`${where}: blocks stand instead of embeds; give one of them`);
     const ask = o.poll === undefined ? undefined : object(o.poll, `${where}: poll`);
-    if (ask) only(ask, ["question", "answers", "duration", "multiple"], `${where}: poll`);
+    if (ask) only(ask, KEYS.poll, `${where}: poll`);
     const poll = ask && {
       pollOptions: list(ask.answers, `${where}: poll answers`)
         .map((a) => (isObj(a) ? [a.emoji, a.text].filter(Boolean).join(" ") : String(a)))
@@ -323,7 +345,7 @@ export function loadBroadcastFile(
     const where = `reply ${id}`;
     only(o, KEYS.reply, where);
     const link = o.link === undefined ? {} : object(o.link, `${where}: link`);
-    only(link, ["button", "text"], `${where}: link`);
+    only(link, KEYS.link, `${where}: link`);
     return {
       id,
       part: indexOf(o.part, where),
@@ -394,4 +416,17 @@ export const emptyValues = (m: Manifest): string[] =>
     ]
       .filter(([, k]) => !Object.hasOwn(m.values, k as string))
       .map(([whole]) => `${where}: ${whole} has no starting value (liveValues) and no fallback`),
+  );
+
+/** `{name}` left after the file's own vars are filled that Indrava does not fill either: a typo. */
+export const unknownVariables = (m: Manifest): string[] =>
+  broadcastMessages(m).flatMap(({ where, part }) =>
+    [
+      ...JSON.stringify([part.text, part.embeds, part.buttons, part.look.blocks]).matchAll(
+        /\{([^{}"]+)\}/g,
+      ),
+    ]
+      .map(([whole, p]) => [whole, (p as string).split("|")[0] as string] as const)
+      .filter(([, n]) => !/^[?/#]/.test(n) && !SERVER.test(n))
+      .map(([whole]) => `${where}: ${whole} is not a variable of the file or one Indrava fills in`),
   );

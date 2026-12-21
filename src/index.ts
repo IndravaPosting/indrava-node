@@ -1,15 +1,19 @@
 import { answer } from "./answer.ts";
 import { type BroadcastFileApi, broadcastFiles } from "./broadcast-inline.ts";
+import { createCache } from "./cache.ts";
 import { type Channel, type ChannelSet, resolveChannelWords } from "./channels.ts";
+import { originOf, retryPolicyOf } from "./client-options.ts";
 import type {
   Client,
   ClientOptions,
+  Meta,
   ResolveOptions,
-  ResponseInfo,
   UploadOptions,
   WaitOptions,
 } from "./client-types.ts";
 import { IndravaError, InputError } from "./errors.ts";
+import { createExchange, type Exchange, operationFor, requestArgs, withQuery } from "./exchange.ts";
+import { helpers } from "./helpers.ts";
 import {
   buildRequest,
   type CallOptions,
@@ -17,28 +21,35 @@ import {
   type OperationId,
   type Output,
 } from "./operations.ts";
-import { isSafe, pause, retrying } from "./retry.ts";
+import { pause } from "./retry.ts";
 import { type WatchChange, type WatchOptions, type WatchPost, watchPost } from "./watch.ts";
 
+export type { Cache, CacheOptions, CacheRule } from "./cache.ts";
 export type { Channel, ChannelSet, ChannelSource, Resolved } from "./channels.ts";
 export { channelLabel, matchChannels, needsConfirm, resolveChannelWords } from "./channels.ts";
 export type {
   Client,
   ClientOptions,
+  Meta,
+  Raw,
   RequestInfo,
+  RequestOptions,
   ResolveOptions,
   ResponseInfo,
-  Result,
   UploadOptions,
   WaitOptions,
 } from "./client-types.ts";
-export type { ErrorCode } from "./errors.ts";
-export { IndravaError, InputError, isIndravaError } from "./errors.ts";
+export type { ErrorCode, Result } from "./errors.ts";
+export { IndravaError, InputError, isIndravaError, isNotFound, unwrapOr } from "./errors.ts";
+export { operationFor, requestArgs, withQuery } from "./exchange.ts"; // for @indrava/testing
 export type * from "./operations.ts";
 export { API_VERSION, buildRequest, OPERATIONS } from "./operations.ts";
 export { prepare } from "./prepare.ts";
+export { createReceiver, type ReceiverOptions, type ReceiverResult } from "./receiver.ts";
+export { toNodeHandler } from "./receiver-node.ts";
 export type { RetryPolicy } from "./retry.ts";
 export { isSafe, pause, retrying } from "./retry.ts";
+export { signCodeProviderRequest, signWebhook } from "./sign.ts";
 export type {
   WatchChange,
   WatchOptions,
@@ -51,7 +62,7 @@ export type { When } from "./when.ts";
 export { hasOffset, resolveAt, showAt } from "./when.ts";
 
 /** Sent as `User-Agent` (a browser ignores it): `indrava-sdk-js/<version>`, then `userAgent`. Kept equal to package.json by a test. */
-export const VERSION = "0.3.3";
+export const VERSION = "0.4.0";
 
 /** The statuses a post leaves only when a person acts. */
 const SETTLED = ["published", "failed", "partial"];
@@ -59,103 +70,91 @@ const SETTLED = ["published", "failed", "partial"];
 export function createClient(options: ClientOptions): Client {
   const env =
     (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-  const origin = (options.baseUrl ?? env.INDRAVA_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const retryPolicy =
-    options.retry ?? (options.maxRetries === undefined ? undefined : { max: options.maxRetries });
-  const send = options.fetch ?? fetch;
+  const origin = originOf(options, env);
+  const retryPolicy = retryPolicyOf(options);
+  // looked up at each call: a test may stub the global after the client is made
+  const send: typeof fetch = (...args) => (options.fetch ?? globalThis.fetch)(...args);
+  const cache = options.cache && createCache(options.cache);
   const bearer = async () => {
     const token = options.token ?? env.INDRAVA_API_KEY;
     if (!token) throw new InputError("No token: pass `token` or set INDRAVA_API_KEY");
     return `Bearer ${typeof token === "function" ? await token() : token}`;
   };
-
-  // a 429 was refused before it ran: sent again as is (same Idempotency-Key), up to 5 times; a
-  // gateway error too when sending twice changes nothing (see `retrying`)
-  function fetchApi(
-    method: string,
-    path: string,
-    body: string | undefined,
-    o: CallOptions & { operationId?: string } = {},
-  ) {
-    const info = {
-      operationId: o.operationId,
-      method,
-      pathTemplate: o.operationId ? OPERATIONS[o.operationId as OperationId]?.path : undefined,
-      path: path.split("?")[0] as string,
+  const fetchApi = createExchange(options, {
+    url: (path) => `${origin}/api/v1${path}`,
+    send,
+    bearer,
+    userAgent: `indrava-sdk-js/${VERSION}${options.userAgent ? ` ${options.userAgent}` : ""}`,
+    retry: retryPolicy,
+  });
+  async function raw(id: OperationId, input?: unknown, opts: CallOptions = {}): Promise<Exchange> {
+    let built: ReturnType<typeof buildRequest>;
+    try {
+      built = buildRequest(id, input as Record<string, unknown> | undefined);
+    } catch (e) {
+      // a missing path parameter or an unknown operation: the caller's input, not the network
+      throw new InputError((e as Error).message);
+    }
+    const { method, path, body } = built;
+    let meta: Meta | undefined;
+    const run = async (h: Record<string, string> = {}) => {
+      const x = await fetchApi(method, path, body, {
+        ...opts,
+        headers: { ...h, ...opts.headers },
+        operationId: id,
+      });
+      meta = x.meta;
+      return x.res;
     };
-    const timeout = o.timeout ?? options.timeout;
-    const policy = o.retry === false ? { on: [] } : (o.retry ?? retryPolicy);
-    return retrying(
-      async (attempt) => {
-        const started = Date.now();
-        options.onRequest?.({ ...info, attempt });
-        const timer = timeout ? new AbortController() : undefined;
-        const clock = timer && setTimeout(() => timer.abort(), timeout);
-        const signals = [o.signal, timer?.signal].filter(Boolean) as AbortSignal[];
-        const done = (status: number, extra: Partial<ResponseInfo> = {}) =>
-          options.onResponse?.({
-            ...info,
-            attempt,
-            status,
-            durationMs: Date.now() - started,
-            ...extra,
-          });
-        try {
-          const res = await send(`${origin}/api/v1${path}`, {
-            method,
-            headers: {
-              authorization: await bearer(),
-              "user-agent": `indrava-sdk-js/${VERSION}${options.userAgent ? ` ${options.userAgent}` : ""}`,
-              ...options.headers,
-              ...(body && { "content-type": "application/json" }),
-              ...(o.idempotencyKey && { "idempotency-key": o.idempotencyKey }),
-              ...o.headers,
-            },
-            body,
-            signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
-          });
-          if (options.onResponse) {
-            const code = res.ok
-              ? undefined
-              : (
-                  (await res
-                    .clone()
-                    .json()
-                    .catch(() => ({}))) as { code?: string }
-                ).code;
-            done(res.status, {
-              requestId: res.headers.get("x-request-id") ?? undefined,
-              ...(!res.ok && { error: { code, status: res.status } }),
-            });
-          }
-          return res;
-        } catch (e) {
-          if (timer?.signal.aborted && !o.signal?.aborted) {
-            done(0, { error: { code: "TIMEOUT", status: 0 } });
-            throw new IndravaError(0, {
-              code: "TIMEOUT",
-              message: `No answer within ${timeout} ms`,
-            });
-          }
-          if (e instanceof TypeError) done(0, { error: { code: "NETWORK", status: 0 } });
-          throw e;
-        } finally {
-          clearTimeout(clock);
-        }
+    const res =
+      cache && method === "GET" ? await cache.get(id, `${origin}${path}`, run) : await run();
+    // a cache hit made no attempt
+    return {
+      res,
+      meta: meta ?? {
+        attempts: 0,
+        durationMs: 0,
+        method,
+        pathTemplate: OPERATIONS[id]?.path,
       },
-      isSafe(method, path, body) || !!o.idempotencyKey,
-      options.onRetry,
-      (ms) => pause(ms, o.signal),
-      policy,
-    );
-  }
-  function raw(id: OperationId, input?: unknown, opts: CallOptions = {}) {
-    const { method, path, body } = buildRequest(id, input as Record<string, unknown> | undefined);
-    return fetchApi(method, path, body, { ...opts, operationId: id });
+    };
   }
   async function call(id: OperationId, input?: unknown, opts: CallOptions = {}) {
-    return answer(await raw(id, input, opts));
+    const x = await raw(id, input, opts);
+    return answer(x.res, x.meta);
   }
+  /** `request()`: the exchange for a method and path, by body or options. */
+  function exchange(
+    method: string,
+    path: string,
+    third?: unknown,
+    headers?: Record<string, string>,
+  ) {
+    const { query, body, ...rest } = requestArgs(third, headers);
+    const full = withQuery(path, query);
+    const text =
+      body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+    return fetchApi(method, full, text || undefined, {
+      ...rest,
+      operationId: operationFor(method, full),
+    });
+  }
+  // `request({ method, path, ...options })` or `request(method, path, bodyOrOptions, headers)`
+  const exchangeOf = (
+    m: string | { method: string; path: string },
+    path?: string,
+    third?: unknown,
+    headers?: Record<string, string>,
+  ) =>
+    typeof m === "string"
+      ? exchange(m, path as string, third, headers)
+      : exchange(m.method, m.path, { body: undefined, ...m });
+  const enveloped = async (x: Exchange) => ({
+    data: await answer(x.res, x.meta),
+    status: x.res.status,
+    headers: x.res.headers,
+    ...x.meta,
+  });
 
   // the resumable upload lives outside /api/v1, beside /media/upload
   async function uploads(path: string, init: RequestInit = {}) {
@@ -178,6 +177,8 @@ export function createClient(options: ClientOptions): Client {
   let files: BroadcastFileApi | undefined;
   const extras = {
     call,
+    ...helpers(() => node([]) as never),
+    cache: cache ?? { clear() {} },
     // built on first use: the file flows call back into the client
     get broadcastFile() {
       files ??= broadcastFiles(node([]) as never, options.fileHost);
@@ -193,12 +194,12 @@ export function createClient(options: ClientOptions): Client {
       let cursor = input.cursor;
       let offset = input.offset ?? 0;
       for (;;) {
-        const res = await raw(id, {
+        const { res, meta } = await raw(id, {
           ...input,
           limit,
           ...(by === "cursor" ? { cursor } : { offset }),
         });
-        const body = await answer(res);
+        const body = await answer(res, meta);
         // a few lists wrap theirs: `{ rows }`, `{ events }`
         const page = (
           Array.isArray(body) ? body : (Object.values(body ?? {}).find(Array.isArray) ?? [])
@@ -351,10 +352,23 @@ export function createClient(options: ClientOptions): Client {
         r.onSet,
       );
     },
-    async request(method: string, path: string, body?: unknown, headers?: Record<string, string>) {
-      const text =
-        body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
-      return answer(await fetchApi(method, path, text || undefined, { headers }));
+    async request(
+      method: string | ({ method: string; path: string } & Record<string, unknown>),
+      path?: string,
+      third?: unknown,
+      headers?: Record<string, string>,
+    ) {
+      const x = await exchangeOf(method, path, third, headers);
+      return answer(x.res, x.meta);
+    },
+    raw: {
+      call: async (id: OperationId, input?: unknown, opts: CallOptions = {}) =>
+        enveloped(await raw(id, input, opts)),
+      request: async (
+        method: string | { method: string; path: string },
+        path?: string,
+        third?: unknown,
+      ) => enveloped(await exchangeOf(method, path, third)),
     },
     watchPost(postId: string, o: WatchOptions, emit: (c: WatchChange) => void = () => {}) {
       return watchPost(
@@ -399,7 +413,15 @@ export function createClient(options: ClientOptions): Client {
                 error:
                   e instanceof IndravaError
                     ? e
-                    : new IndravaError(0, { code: "NETWORK", message: String(e?.message ?? e) }),
+                    : new IndravaError(0, {
+                        code:
+                          e instanceof InputError
+                            ? "INPUT"
+                            : e?.name === "AbortError" || args[1]?.signal?.aborted
+                              ? "ABORTED"
+                              : "NETWORK",
+                        message: String(e?.message ?? e),
+                      }),
               }),
             )
           : made;
@@ -515,6 +537,7 @@ export {
   connectChannel,
   planConnect,
 } from "./channels-connect.ts";
+export { DEFAULT_BASE_URL } from "./client-options.ts";
 export {
   type CodeAction,
   type CodeAnswerOf,
@@ -551,6 +574,8 @@ export {
   setServerCodes,
   tryPattern,
 } from "./codes.ts";
+export type { Fallback } from "./codes-live.ts";
+export { codesForPost, fallbackOf, LIVE_CODE_STATES } from "./codes-live.ts";
 export {
   deleteProgram,
   getProgram,
@@ -559,6 +584,8 @@ export {
   saveProgram,
 } from "./codes-programs.ts";
 export { seconds } from "./duration.ts";
+export { type FileBuilder, file } from "./file-builder.ts";
+export type { Helpers } from "./helpers.ts";
 export { COUNTRIES, easter, type Holiday, holidaysBetween } from "./holidays.ts";
 export {
   type Cadence,
@@ -570,6 +597,19 @@ export {
   readBodies,
   toCsv,
 } from "./import.ts";
+export type { JobKind, JobProgress, WaitForJobOptions } from "./jobs.ts";
+export type { Call } from "./operations.ts";
+export type { Partner, PartnerBrand } from "./partner-brand.ts";
+export { partnerBrand } from "./partner-brand.ts";
+export {
+  importRoles,
+  listRoles,
+  type PartnerRole,
+  parseRolesCsv,
+  removeRole,
+  rolesFromVariable,
+  setRole,
+} from "./partner-roles.ts";
 export {
   type CodeCalendar,
   fileTime,
@@ -585,6 +625,7 @@ export {
   seasonOf,
   splitBraces,
 } from "./pattern.ts";
+export type { PartnerStats, PostStats } from "./stats.ts";
 export {
   WEBHOOK_EVENT_TYPES,
   type WebhookEnvelope,
@@ -593,19 +634,11 @@ export {
   type WebhookEventType,
 } from "./webhook-events.ts";
 export {
+  createDedupe,
+  onWebhook,
+  type ReplayStore,
   type VerifyOptions,
   verifyWebhook,
   type WebhookHeaders,
   WebhookVerificationError,
 } from "./webhooks.ts";
-export const DEFAULT_BASE_URL = "https://api.indrava.net";
-export type { Call } from "./operations.ts";
-export {
-  importRoles,
-  listRoles,
-  type PartnerRole,
-  parseRolesCsv,
-  removeRole,
-  rolesFromVariable,
-  setRole,
-} from "./partner-roles.ts";

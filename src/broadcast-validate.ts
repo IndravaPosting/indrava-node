@@ -1,4 +1,9 @@
-import { emptyValues, type FileHost, loadBroadcastFile } from "./broadcast-file.ts";
+import {
+  emptyValues,
+  type FileHost,
+  loadBroadcastFile,
+  unknownVariables,
+} from "./broadcast-file.ts";
 import { fileTime, renderPattern } from "./pattern.ts";
 
 export type FileProblem = { message: string; level: "error" | "warn"; where?: string };
@@ -33,7 +38,10 @@ export function validateBroadcastFile(
   } catch (e) {
     return [{ message: (e as Error).message.replaceAll(`${NAME}: `, ""), level: "error" }];
   }
-  const out: FileProblem[] = emptyValues(m).map((message) => ({ message, level: "warn" }));
+  const out: FileProblem[] = [...emptyValues(m), ...unknownVariables(m)].map((message) => ({
+    message,
+    level: "warn",
+  }));
   const c = m.codes;
   if (!c) return out;
   const bad = (where: string, e: unknown) =>

@@ -1,6 +1,6 @@
 import { signCodeProviderBody } from "./code-provider.ts";
 
-// Signing, for tests and local receivers (@indrava/sdk/testing). Web Crypto only: no node:crypto.
+// Signing, for tests and local receivers (re-exported by @indrava/testing). Web Crypto only: no node:crypto.
 const hmac = async (key: Uint8Array | string, text: string) => {
   const raw = typeof key === "string" ? new TextEncoder().encode(key) : key;
   const k = await crypto.subtle.importKey(

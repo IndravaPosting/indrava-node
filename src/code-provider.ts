@@ -150,17 +150,19 @@ export type SignatureResult =
   | { ok: false; reason: "missing_header" | "bad_header" | "stale" | "mismatch" };
 
 /**
- * Checks `x-indrava-signature` of a call: `rawBody` is the text exactly as received (never
+ * Checks `x-indrava-signature` of a call (`headers` is the header bag or the bare header value): `rawBody` is the text or bytes (Buffer) exactly as received (never
  * parsed and written out again). `secret` may be a list while you rotate yours. A `t` more than
  * `toleranceSeconds` (default 300) from `now` (ms) is `stale`.
  */
 export function verifyCodeProviderSignature(
-  rawBody: string,
-  headers: HeaderBag,
+  rawBody: string | Uint8Array,
+  headers: HeaderBag | string,
   secret: string | string[],
   options: { toleranceSeconds?: number; now?: number | Date } = {},
 ): SignatureResult {
-  const header = headerOf(headers, "x-indrava-signature");
+  const header = typeof headers === "string" ? headers : headerOf(headers, "x-indrava-signature");
+  // shortcut: bytes are read as UTF-8 text, so a non-UTF-8 body cannot verify (JSON never is)
+  const text = typeof rawBody === "string" ? rawBody : new TextDecoder().decode(rawBody);
   if (!header) return { ok: false, reason: "missing_header" };
   const pairs = header.split(",").map((p) => p.trim().split("=") as [string, string?]);
   const t = Number(pairs.find(([k]) => k === "t")?.[1]);
@@ -168,7 +170,7 @@ export function verifyCodeProviderSignature(
   if (!Number.isFinite(t) || !given.length) return { ok: false, reason: "bad_header" };
   const now = Number(options.now ?? Date.now()) / 1000;
   if (Math.abs(now - t) > (options.toleranceSeconds ?? 300)) return { ok: false, reason: "stale" };
-  const expected = [secret].flat().map((s) => hex(hmacSha256(s, `${t}.${rawBody}`)));
+  const expected = [secret].flat().map((s) => hex(hmacSha256(s, `${t}.${text}`)));
   // no early exit: every comparison runs
   const match = given.reduce(
     (hit, g) => expected.reduce((h, e) => (same(g, e) ? true : h), false) || hit,
