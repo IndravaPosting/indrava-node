@@ -142,3 +142,16 @@ test("pages walks an offset list and unwraps a wrapped one", async () => {
     rows.push((r as { id: string }).id);
   expect(rows).toEqual(["r"]);
 });
+
+test("request with only option keys as the third argument is options, not a body", async () => {
+  const never = ((_: unknown, init: RequestInit) =>
+    new Promise((_, reject) =>
+      init.signal?.addEventListener("abort", () =>
+        reject(new DOMException("aborted", "AbortError")),
+      ),
+    )) as never;
+  const e = await make(never)
+    .request("GET", "/me", { timeout: 300 })
+    .catch((x: unknown) => x);
+  expect(isIndravaError(e, "TIMEOUT")).toBe(true);
+});

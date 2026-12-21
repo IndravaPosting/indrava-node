@@ -90,3 +90,10 @@ test("bytes, a bare header and a rotation list verify", () => {
     ok: true,
   });
 });
+
+test("a zero-padded t is hashed as sent", () => {
+  const v1 = createHmac("sha256", "s3cret").update(`01800000000.${body}`).digest("hex");
+  expect(verifyCodeProviderSignature(body, `t=01800000000,v1=${v1}`, "s3cret", { now })).toEqual({
+    ok: true,
+  });
+});

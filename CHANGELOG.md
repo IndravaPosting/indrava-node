@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+- Fix: verifyCodeProviderSignature (TS and Python) hashes the header's `t` exactly as sent, so `t=0<unix>` verifies; it is parsed as a number only for the age check. Webhook (Standard Webhooks) verification already hashed the text.
+- Fix: `request(method, path, { timeout: 300 })` treats an object whose keys are all request options (timeout, retry, headers, signal, idempotencyKey, query, body, context) as options, not a JSON body.
+
+- Fix: a test code fills `{code.url}` (the mint answer's url, else the provider's `fallbackUrl`) and
+  `{code.deal}` like a real one. A button or markdown link whose address renders empty or is not
+  http(s) is now an error in plan, preview and send (it named nothing and failed at Discord with a 400).
+
 ## 0.4.0
 
 API changelog entries it covers: "2026-12-21 (round 4)" (named partner roles, `pinged` on sends) and

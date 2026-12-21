@@ -8,11 +8,43 @@ import { isSafe, pause, type RetryPolicy, retrying } from "./retry.ts";
 export type Exchange = { res: Response; meta: Meta };
 export type ExchangeOptions = CallOptions & { operationId?: string };
 
-/** A third argument is options only when it is a plain object with `body`, `query` or `context` (no API body has a top-level `context`); otherwise it is the body. */
+const OPTION_KEYS = new Set([
+  "body",
+  "query",
+  "context",
+  "signal",
+  "headers",
+  "idempotencyKey",
+  "timeout",
+  "retry",
+]);
+
+/**
+ * A third argument is options when it is a plain object that has `body`, `query` or `context`
+ * (no API body has a top-level `context`), or whose keys are ALL request options (`timeout`,
+ * `retry`, `headers`, `signal`, `idempotencyKey`, ...) and which is not empty; otherwise it is the body.
+ */
+// an option key only counts with an option's type: `{ headers: 1 }` is still a body
+const optionValue = (k: string, v: unknown): boolean =>
+  k === "timeout"
+    ? typeof v === "number"
+    : k === "retry"
+      ? v === false || typeof v === "number" || (typeof v === "object" && v !== null)
+      : k === "signal"
+        ? typeof (v as AbortSignal)?.aborted === "boolean"
+        : k === "idempotencyKey"
+          ? typeof v === "string"
+          : typeof v === "object" && v !== null;
+
 export function requestArgs(third: unknown, headers?: Record<string, string>): RequestOptions {
   const o = third as Record<string, unknown> | null | undefined;
   const plain = !!o && typeof o === "object" && Object.getPrototypeOf(o) === Object.prototype;
-  return plain && ("body" in o || "query" in o || "context" in o)
+  const keys = plain ? Object.keys(o) : [];
+  return plain &&
+    ("body" in o ||
+      "query" in o ||
+      "context" in o ||
+      (keys.length > 0 && keys.every((k) => OPTION_KEYS.has(k) && optionValue(k, o[k]))))
     ? { headers, ...(third as RequestOptions) }
     : { body: third, headers };
 }

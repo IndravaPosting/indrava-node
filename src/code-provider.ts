@@ -165,12 +165,13 @@ export function verifyCodeProviderSignature(
   const text = typeof rawBody === "string" ? rawBody : new TextDecoder().decode(rawBody);
   if (!header) return { ok: false, reason: "missing_header" };
   const pairs = header.split(",").map((p) => p.trim().split("=") as [string, string?]);
-  const t = Number(pairs.find(([k]) => k === "t")?.[1]);
+  const stamp = pairs.find(([k]) => k === "t")?.[1] ?? ""; // hashed as sent: "0123" is not "123"
+  const t = stamp.trim() === "" ? Number.NaN : Number(stamp);
   const given = pairs.filter(([k]) => k === "v1").map(([, v]) => v ?? "");
   if (!Number.isFinite(t) || !given.length) return { ok: false, reason: "bad_header" };
   const now = Number(options.now ?? Date.now()) / 1000;
   if (Math.abs(now - t) > (options.toleranceSeconds ?? 300)) return { ok: false, reason: "stale" };
-  const expected = [secret].flat().map((s) => hex(hmacSha256(s, `${t}.${text}`)));
+  const expected = [secret].flat().map((s) => hex(hmacSha256(s, `${stamp}.${text}`)));
   // no early exit: every comparison runs
   const match = given.reduce(
     (hit, g) => expected.reduce((h, e) => (same(g, e) ? true : h), false) || hit,
