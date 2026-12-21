@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- `preview --test --mint` makes a fresh test code when the file's earlier one failed (a provider timeout left it failed, and it was reused every time).
+- `plan` stops a link or button address made of the file's own `{value.x}` that renders empty or not http(s), naming the part and the variable.
+
 ## 0.4.2
 
 - `broadcast preview --test` fills `{code.url}` (the code's own, else the provider's `fallbackUrl` with the code in it) and `{code.deal}` (the file's `discount.note`), as a send does.

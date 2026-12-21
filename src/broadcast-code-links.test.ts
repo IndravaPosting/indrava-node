@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { codeLinkProblems } from "./broadcast-plan.ts";
+import { codeLinkProblems, valueLinkProblems } from "./broadcast-plan.ts";
 import type { Part } from "./broadcast-types.ts";
 
 const part = {
@@ -22,4 +22,19 @@ test("a code with a web link passes; a part without {code.url} is not judged", (
   expect(
     codeLinkProblems([{ id: "p", text: "hi" } as unknown as Part], [{ code: "X1" } as never]),
   ).toEqual([]);
+});
+
+test("a link or button from a {value.x} that renders empty stops the plan, naming the variable", () => {
+  const p = {
+    id: "card",
+    text: "[Claim it]({value.no_such_link|})",
+    buttons: [{ label: "Go", url: "{value.shop}" }],
+  } as unknown as Part;
+  const out = valueLinkProblems([p], { shop: "https://crossly.net" });
+  expect(out).toEqual([
+    "part card: link address renders empty ({value.no_such_link}): Discord would refuse the message",
+  ]);
+  expect(valueLinkProblems([{ id: "x", text: "[a]({partner.link})" } as unknown as Part])).toEqual(
+    [],
+  );
 });

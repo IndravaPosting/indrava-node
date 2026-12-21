@@ -9,6 +9,7 @@ import {
 } from "./broadcast-prepare.ts";
 import type { Part } from "./broadcast-types.ts";
 import { isCard, postBody } from "./broadcast-wire.ts";
+import { fillIn } from "./codes-live.ts";
 
 export type Problem = { message: string; severity?: string; code?: string; part?: number };
 export type Server = {
@@ -223,5 +224,42 @@ export function codeLinkProblems(parts: Part[], codes: Suggested[]): string[] {
       );
     }
   }
+  return out;
+}
+
+/** Every link address in a part: markdown `[x](address)` in any text, and every `url` field. */
+function addresses(v: unknown, out: { where: string; raw: string }[] = [], key = "") {
+  if (typeof v === "string") {
+    if (key === "url") out.push({ where: "button", raw: v });
+    else
+      for (const m of v.matchAll(/\]\(([^)\s]*)\)/g)) out.push({ where: "link", raw: m[1] ?? "" });
+  } else if (Array.isArray(v)) for (const x of v) addresses(x, out, key);
+  else if (v && typeof v === "object")
+    for (const [k, x] of Object.entries(v)) addresses(x, out, k === "url" ? "url" : "");
+  return out;
+}
+
+/**
+ * A link or button address made of the file's own `{value.x}` that renders empty or not http(s)
+ * (`[Claim it]({value.no_such_link|})`): Discord refuses the message or shows a dead link. An
+ * address with a variable the file cannot know (partner, code, server) is judged at send.
+ */
+export function valueLinkProblems(parts: Part[], values: Record<string, unknown> = {}): string[] {
+  const vars = Object.fromEntries(
+    Object.entries(values).map(([k, v]) => [`value.${k}`, String(v)]),
+  );
+  const out: string[] = [];
+  for (const part of parts)
+    for (const a of addresses(part)) {
+      const names = [...a.raw.matchAll(/\{([\w.]+)/g)].map((m) => m[1] as string);
+      if (names.some((n) => !n.startsWith("value."))) continue;
+      const shown = fillIn(a.raw, vars).trim();
+      // a fixed address (attachment://, mailto:) is the author's own choice: only a rendered one is judged
+      if (WEB.test(shown) || (!names.length && shown)) continue;
+      const v = names.length ? ` (${names.map((n) => `{${n}}`).join(", ")})` : "";
+      out.push(
+        `part ${part.id}: ${a.where} address ${shown ? `is not http(s) (${shown})` : "renders empty"}${v}: Discord would refuse the message`,
+      );
+    }
   return out;
 }
