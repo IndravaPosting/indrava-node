@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- `broadcast preview --test` fills `{code.url}` (the code's own, else the provider's `fallbackUrl` with the code in it) and `{code.deal}` (the file's `discount.note`), as a send does.
+- `preview --test --mint` answers the code a per-server program reuses (it said "made no test code").
+- `plan` stops a part whose `{code.url}` would render empty or not http(s), naming the part, partner and variable.
+
 ## 0.4.1
 
 - Fix: verifyCodeProviderSignature (TS and Python) hashes the header's `t` exactly as sent, so `t=0<unix>` verifies; it is parsed as a number only for the age check. Webhook (Standard Webhooks) verification already hashed the text.

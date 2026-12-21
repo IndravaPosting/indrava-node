@@ -149,6 +149,9 @@ export async function checkBroadcast(
   // each server's code, window and discount as the file would mint them (nothing is minted)
   const codes = await suggestCodes(client, m, group.id, to.test);
   problems.push(...codeLines(codes).problems);
+  problems.push(
+    ...codeLinkProblems(m.parts, codes).map((message) => ({ message, severity: "error" })),
+  );
   const pings = plans.flatMap((d, i) =>
     (d.pings ?? []).map((x) => ({ part: m.parts[i]?.id ?? String(i), ...x })),
   );
@@ -199,4 +202,26 @@ export async function planBroadcast(
 ): Promise<BroadcastPlan> {
   const prepared = await prepareBroadcast(client, host, file, options);
   return planOf(prepared, await checkBroadcast(client, prepared));
+}
+
+const WEB = /^https?:\/\/\S+$/i;
+/**
+ * A link or button whose address is `{code.url}` (alone or within) renders empty or not http(s) for
+ * a server whose code has no url: Discord refuses the whole message, so the plan stops it, naming
+ * the part, the partner and the variable.
+ */
+export function codeLinkProblems(parts: Part[], codes: Suggested[]): string[] {
+  const out: string[] = [];
+  for (const part of parts) {
+    const json = JSON.stringify(part);
+    if (!json.includes("{code.url")) continue;
+    for (const s of codes) {
+      if (!s.code || (s.url && WEB.test(s.url))) continue;
+      const who = s.partnerKeys?.join(", ") || s.serverKey || "a server";
+      out.push(
+        `part ${part.id}: {code.url} ${s.url ? `is not http(s) (${s.url})` : "renders empty"} for partner ${who}: the code source answered no url and has no fallbackUrl, so Discord would refuse the message`,
+      );
+    }
+  }
+  return out;
 }
