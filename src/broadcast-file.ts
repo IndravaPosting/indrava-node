@@ -1,7 +1,17 @@
 // A whole partner broadcast as one file (YAML or JSON): its parts, edits and replies in plain
 // objects. Pure: files are read through `read`, nothing here talks to the API.
 
-import type { Button, Edit, FileCodes, Manifest, Obj, Part, Reply } from "./broadcast-types.ts";
+import type {
+  Button,
+  Edit,
+  FileCodes,
+  Manifest,
+  Obj,
+  Part,
+  PartPatch,
+  Reply,
+  ThemePatch,
+} from "./broadcast-types.ts";
 import { seconds } from "./duration.ts";
 import { InputError } from "./errors.ts";
 
@@ -35,7 +45,7 @@ const WORDS = ["text", "embed", "embeds", "buttons", ...LOOK];
  */
 export const FILE_KEYS = {
   manifest:
-    "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings".split(
+    "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings themes theme".split(
       " ",
     ),
   part: ["id", "media", "delay", "liveValues", "poll", ...WORDS],
@@ -44,7 +54,16 @@ export const FILE_KEYS = {
   button: ["label", "url", "emoji", "disabled"],
   poll: ["question", "answers", "duration", "multiple"],
   link: ["button", "text"],
+  theme: ["parts", "settings"],
 };
+const THEME_PART = [
+  "text",
+  "embed",
+  "embeds",
+  "buttons",
+  "media",
+  ...LOOK.filter((k) => k !== "blocks"),
+];
 const KEYS = FILE_KEYS;
 /** Filled in by Indrava for each partner: a manifest's own `vars` may not take these names. */
 export const FILLED = [
@@ -61,6 +80,7 @@ export const FILLED = [
   "emoji",
   "date",
   "time",
+  "theme",
 ] as const;
 const SERVER = new RegExp(`^(${FILLED.join("|")})([.:]|$)`);
 export const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -362,6 +382,70 @@ export function loadBroadcastFile(
       ...time(o.at, where),
     };
   });
+  // a theme is a patch on a part: only the keys it names are kept, the base is merged in at send
+  const patchOf = (o: Obj, where: string): PartPatch => {
+    only(o, THEME_PART, where);
+    if (o.embed !== undefined && o.embeds !== undefined)
+      throw new InputError(`${where}: give embed or embeds, not both`);
+    const one = (v: unknown) => (v === null ? null : embedOf(host, v, dir, where));
+    const embeds =
+      o.embed !== undefined
+        ? [one(o.embed)]
+        : o.embeds !== undefined
+          ? list(o.embeds, `${where}: embeds`).map(one)
+          : undefined;
+    const buttons =
+      o.buttons === undefined
+        ? undefined
+        : list(o.buttons, `${where}: buttons`).map((b, i) => {
+            if (b === null) return null;
+            const x = object(b, `${where}: button ${i + 1}`);
+            only(x, [...KEYS.button, "remove"], `${where}: button ${i + 1}`);
+            if (x.emoji !== undefined && x.label === undefined)
+              throw new InputError(`${where}: button ${i + 1} takes an emoji with its label`);
+            return {
+              ...(x.label !== undefined && { label: [x.emoji, x.label].filter(Boolean).join(" ") }),
+              ...(x.url !== undefined && { url: String(x.url) }),
+              ...(x.disabled !== undefined && { disabled: x.disabled === true }),
+              ...(x.remove === true && { remove: true }),
+            };
+          });
+    const look = Object.fromEntries(
+      LOOK.flatMap((k) => (o[k] === undefined ? [] : [[k === "files" ? "media" : k, o[k]]])),
+    );
+    return {
+      ...(o.text !== undefined && { text: String(o.text) }),
+      ...(o.media !== undefined && {
+        media: [o.media]
+          .flat()
+          .map((f) => (isPath(host, String(f)) ? pathOf(host, dir, String(f)) : String(f))),
+      }),
+      ...(embeds && { embeds }),
+      ...(buttons && { buttons }),
+      ...(Object.keys(look).length && { look }),
+    };
+  };
+  const raws = m.themes === undefined ? {} : object(m.themes, "themes");
+  const themes: Record<string, ThemePatch> = Object.fromEntries(
+    Object.entries(raws).map(([name, raw]) => {
+      const where = `theme ${name}`;
+      const t = object(raw, where);
+      only(t, KEYS.theme, where);
+      const ps = t.parts === undefined ? {} : object(t.parts, `${where}: parts`);
+      return [
+        name,
+        {
+          parts: Object.fromEntries(
+            Object.entries(ps).map(([id, p]) => [
+              id,
+              patchOf(object(p, `${where}: part ${id}`), `${where}: part ${id}`),
+            ]),
+          ),
+          ...(t.settings !== undefined && { settings: object(t.settings, `${where}: settings`) }),
+        },
+      ];
+    }),
+  );
   return {
     name: String(m.name),
     group: String(m.group),
@@ -374,6 +458,8 @@ export function loadBroadcastFile(
     settings,
     ...(m.codes !== undefined && { codes: object(m.codes, "codes") as FileCodes }),
     allowDuplicate: m.allowDuplicate === true || top.allowDuplicate === true,
+    ...(Object.keys(themes).length && { themes }),
+    ...(m.theme !== undefined && { theme: String(m.theme) }),
   };
 }
 
@@ -389,7 +475,14 @@ export const localFiles = (
   host: FileHost,
   m: Manifest,
 ): { media: string[]; pictures: string[] } => {
-  const all = broadcastMessages(m).map((x) => x.part);
+  // a theme's files are uploaded too: any of them may be the one sent
+  const own = Object.values(m.themes ?? {}).flatMap((t) =>
+    Object.values(t.parts ?? {}).map((p) => ({
+      media: p.media ?? [],
+      embeds: (p.embeds ?? []).flatMap((e) => (e ? [e] : [])),
+    })),
+  );
+  const all = [...broadcastMessages(m).map((x) => x.part), ...own];
   const pictures = all.flatMap((p) =>
     p.embeds.flatMap((e) => {
       const found: string[] = [];

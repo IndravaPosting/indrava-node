@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Themes: a broadcast file takes `themes` (named patches on the base, by part id) and `theme` (`auto`, `none` or a name). The theme is picked by the send day's season or holiday in the workspace zone and merged in; `plan` and `preview` take `at` and `theme` and name the theme, and a theme that names a part, embed, field or button the base lacks is a plan error. `send` hands the server the base with its `themes` and `theme` in the post's settings, so a scheduled send picks the theme when it goes out.
+- New exports: `themeAt`, `pickTheme`, `applyTheme`, `patchPart`, `resolveTheme`, `themeProblems`, `themeDates`, `listThemes`, `wireThemes`, `themeVars`; `file(...).theme(name, patch)` and `.chooseTheme(choice)`. `{theme}` is a variable Indrava fills in.
+- `diff`, `apply`, `edit` and `reply` read the file in the theme the sent post went out in (`theme` / `settings.themeUsed`), so an edit of a Christmas post is computed against the Christmas version. An edit goes on top of the themed part: the keys it sets win, the rest is the theme's. `plan` and `validate` check every theme (`posts.validate` per theme, its edits and replies; unknown `{variables}` in theme text, embeds and buttons), and the link checks cover each theme's version; link errors name the card block or button (`part card block 2 button "Go"`).
+
 ## 0.4.5
 
 - Operations for edits of a sent post: `dryRun` on edit-all and scheduled edits answers `preview`, each partner's edited message with its variables filled; `GET /broadcasts/sends/{sendId}` and `?include=rendered` on the sends list read what a partner's message says now.

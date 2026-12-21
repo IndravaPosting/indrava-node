@@ -1,5 +1,6 @@
 // A broadcast that is out: timed edits and replies, edit, reply, diff, apply, unsend and export.
 import { type Caller, op } from "./broadcast-call.ts";
+import { loadBroadcastFile } from "./broadcast-file.ts";
 import { NO_WAY_BACK } from "./broadcast-plan.ts";
 import {
   type BroadcastHost,
@@ -128,6 +129,18 @@ export async function scheduleLater(
 }
 
 type LiveOptions = { vars?: Record<string, string> };
+/** The theme a sent post went out in, when the file still has it; else "none". */
+export function usedTheme(
+  post: Sent,
+  file: string,
+  host: BroadcastHost,
+  vars?: Record<string, string>,
+) {
+  const used = post.theme ?? (post.targets[0]?.settings?.themeUsed as string | undefined);
+  const names = Object.keys(loadBroadcastFile(host, file, vars).themes ?? {});
+  return names.find((n) => n.toLowerCase() === used?.toLowerCase()) ?? "none";
+}
+
 /** The file, prepared for a post that is out: a test post stays with the test group. */
 async function livePost(
   client: Caller,
@@ -140,6 +153,8 @@ async function livePost(
   const r = await prepareBroadcast(client, host, file, {
     vars: options.vars,
     test: post.testMode === true,
+    // the file is read in the theme the post went out in (the server's record), so an edit starts from that version
+    theme: usedTheme(post, file, host, options.vars),
   });
   if (post.targets[0]?.channelId !== r.to.channelId)
     throw new InputError(`Post ${postId} did not go to ${r.group.name}`);

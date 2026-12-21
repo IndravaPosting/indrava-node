@@ -5,6 +5,7 @@ import {
   unknownVariables,
 } from "./broadcast-file.ts";
 import { fileTime, renderPattern } from "./pattern.ts";
+import { themeProblems, themeVariableProblems } from "./themes.ts";
 
 export type FileProblem = { message: string; level: "error" | "warn"; where?: string };
 
@@ -38,10 +39,15 @@ export function validateBroadcastFile(
   } catch (e) {
     return [{ message: (e as Error).message.replaceAll(`${NAME}: `, ""), level: "error" }];
   }
-  const out: FileProblem[] = [...emptyValues(m), ...unknownVariables(m)].map((message) => ({
+  const out: FileProblem[] = [
+    ...emptyValues(m),
+    ...unknownVariables(m),
+    ...themeVariableProblems(m),
+  ].map((message) => ({
     message,
     level: "warn",
   }));
+  out.push(...themeProblems(m, m.themes).map((message) => ({ message, level: "error" as const })));
   const c = m.codes;
   if (!c) return out;
   const bad = (where: string, e: unknown) =>

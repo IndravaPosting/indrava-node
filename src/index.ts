@@ -62,7 +62,7 @@ export type { When } from "./when.ts";
 export { hasOffset, resolveAt, showAt } from "./when.ts";
 
 /** Sent as `User-Agent` (a browser ignores it): `indrava-sdk-js/<version>`, then `userAgent`. Kept equal to package.json by a test. */
-export const VERSION = "0.4.5";
+export const VERSION = "0.5.0";
 
 /** The statuses a post leaves only when a person acts. */
 const SETTLED = ["published", "failed", "partial"];
@@ -503,15 +503,19 @@ export type {
   FileMessage,
   FilePart,
   FileReply,
+  FileTheme,
+  FileThemePart,
   Limits,
   Manifest,
   Media,
   Mint,
   Override,
   Part,
+  PartPatch,
   Persist,
   Remind,
   Reply,
+  ThemePatch,
   Window,
 } from "./broadcast-types.ts";
 export { validateBroadcastFile } from "./broadcast-validate.ts";
@@ -626,6 +630,7 @@ export {
   splitBraces,
 } from "./pattern.ts";
 export type { PartnerStats, PostStats } from "./stats.ts";
+export * from "./themes.ts";
 export {
   WEBHOOK_EVENT_TYPES,
   type WebhookEnvelope,

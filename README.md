@@ -383,5 +383,9 @@ f.validate(); // offline
 await f.plan(client, { test: true }); // also preview(client, ...) and send(client, ...)
 ```
 
+`.theme("christmas", { parts: { promo: { text: "..." } } })` adds a seasonal variant (only what differs;
+`.chooseTheme("auto" | "none" | name)` picks one). `themeAt(calendar, date, zone, names)`, `resolveTheme(file, date, calendar, zone)`
+and `applyTheme(base, patch)` give the answer the server will use; `plan`/`preview` take `{ at, theme }`.
+
 `{name}` of a part's `text` must be a key of `vars` or a name Indrava fills in (`partner.*`, `server.*`,
 `value.*`, `code*`, `run.*` ...) or it does not compile; the rest is checked by `validate()`.

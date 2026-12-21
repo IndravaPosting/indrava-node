@@ -142,6 +142,20 @@ export type Part = {
   /** what else the part has of its own (layout, accentColor ...), as `partSettings` takes it */
   look: Obj;
 };
+/**
+ * What a theme changes in one part, keys it leaves out stay as the base has them. `embeds` and
+ * `buttons` are positional: entry i merges into the base's i-th (null keeps it; one past the end
+ * adds); an embed key `fields[i]` replaces that one field; a button `remove` drops it.
+ */
+export type PartPatch = {
+  text?: string;
+  media?: string[];
+  embeds?: (Obj | null)[];
+  buttons?: ({ label?: string; url?: string; disabled?: boolean; remove?: boolean } | null)[];
+  look?: Obj;
+};
+/** A theme as loaded: patches by part id, and settings merged over the file's. */
+export type ThemePatch = { parts?: Record<string, PartPatch>; settings?: Obj };
 export type Edit = { id: string; at?: string; part: number; change: Part };
 export type Reply = { id: string; at?: string; part: number; message: Part; settings: Obj };
 export type Manifest = {
@@ -158,6 +172,9 @@ export type Manifest = {
   codes?: FileCodes;
   /** sends the same content to a channel again within 24 hours */
   allowDuplicate: boolean;
+  themes?: Record<string, ThemePatch>;
+  /** "auto" (the send day's theme), "none", or a theme's name */
+  theme?: string;
 };
 
 // ---- the file as written (YAML or JSON), for validateBroadcastFile and for building one ----
@@ -236,6 +253,10 @@ export type FileReply = FileMessage & {
   media?: string | string[];
   partnerPings?: unknown;
 };
+/** What a theme changes in a part: file-form words; `embeds` and `buttons` are positional patches (see `PartPatch`), `embed` is `embeds[0]`. */
+export type FileThemePart = FileMessage & { media?: string | string[] };
+/** A seasonal variant: only what differs from the base, by part id. Named like a season or holiday of the calendar to be picked by date. */
+export type FileTheme = { parts?: Record<string, FileThemePart>; settings?: FileSettings };
 export type BroadcastFile = {
   name: string;
   group: string;
@@ -249,4 +270,8 @@ export type BroadcastFile = {
   parts: FilePart[];
   edits?: FileEdit[];
   replies?: FileReply[];
+  /** variants by name, each a patch on the base */
+  themes?: Record<string, FileTheme>;
+  /** "auto" (the default when there are themes): the theme named like the send day's season or holiday; "none"; or a name */
+  theme?: "auto" | "none" | (string & {});
 };

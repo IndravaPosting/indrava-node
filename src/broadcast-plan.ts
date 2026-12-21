@@ -10,6 +10,7 @@ import {
 import type { Manifest, Part } from "./broadcast-types.ts";
 import { isCard, postBody } from "./broadcast-wire.ts";
 import { fillIn } from "./codes-live.ts";
+import { themeFiles, themeProblems } from "./themes.ts";
 
 export type Problem = { message: string; severity?: string; code?: string; part?: number };
 export type Server = {
@@ -69,15 +70,24 @@ function dryRuns(client: Caller, m: PreparedBroadcast["m"], groupId: string, tes
 /** Everything that would stop or spoil the send: the parts, then each edit and reply as it would be. */
 export async function checkBroadcast(
   client: Caller,
-  { m, files, group, to }: PreparedBroadcast,
+  { m, base, files, group, to }: PreparedBroadcast,
 ): Promise<BroadcastCheck> {
+  const versionsOf = (f: Manifest, at: string) => [
+    ...f.edits.map((e) => ({
+      where: `${at}edit ${e.id}: `,
+      parts: f.parts.map((p, i) => (i === e.part ? { ...e.change, delay: p.delay } : p)),
+    })),
+    ...f.replies.map((r) => ({ where: `${at}reply ${r.id}: `, parts: [r.message] })),
+  ];
+  const themed = themeFiles(base);
+  // every theme goes through the same check as the one picked: any of them may be the one sent
   const versions: { where: string; parts: Part[] }[] = [
     { where: "", parts: m.parts },
-    ...m.edits.map((e) => ({
-      where: `edit ${e.id}: `,
-      parts: m.parts.map((p, i) => (i === e.part ? { ...e.change, delay: p.delay } : p)),
-    })),
-    ...m.replies.map((r) => ({ where: `reply ${r.id}: `, parts: [r.message] })),
+    ...versionsOf(m, ""),
+    ...themed.flatMap(([n, f]) => [
+      { where: `theme ${n}: `, parts: f.parts },
+      ...versionsOf(f, `theme ${n}: `),
+    ]),
   ];
   const emoji = broadcastMessages(m).some(({ part }) =>
     /\{emoji:|<a?:\w+:\d+>/.test(JSON.stringify([part.text, part.embeds, part.buttons, part.look])),
@@ -106,13 +116,16 @@ export async function checkBroadcast(
   // an unchanged part says the same in every edit
   const seen = new Set<string>();
   const problems = found.filter((p) => {
-    const key = p.message.replace(/^(edit|reply|part) [^:]+: /, "");
+    const key = p.message.replace(/^(theme [^:]+: )?(edit|reply|part) [^:]+: /, "");
     return seen.has(key) ? false : !!seen.add(key);
   });
   // a ping the file asks for: the names the plan could not find, a role that is gone, a double ping
   const warned = new Set(plans.flatMap((d) => d.warnings ?? []));
   problems.push(...[...warned].map((message) => ({ message, severity: "warn" })));
   problems.push(...emptyValues(m).map((message) => ({ message, severity: "error" })));
+  problems.push(
+    ...themeProblems(base, base.themes).map((message) => ({ message, severity: "error" })),
+  );
   problems.push(
     ...plan.refused.map((name) => ({
       message: `a test send would reach the live partner ${name}: mark it as a test partner or take it out of the group`,
@@ -151,7 +164,7 @@ export async function checkBroadcast(
   const codes = await suggestCodes(client, m, group.id, to.test);
   problems.push(...codeLines(codes).problems);
   problems.push(
-    ...[...fileLinkProblems(m, codes)].map((message) => ({ message, severity: "error" })),
+    ...[...fileLinkProblems(m, codes, themed)].map((message) => ({ message, severity: "error" })),
   );
   const pings = plans.flatMap((d, i) =>
     (d.pings ?? []).map((x) => ({ part: m.parts[i]?.id ?? String(i), ...x })),
@@ -185,6 +198,8 @@ export function planOf(
       ready: !check.errors.length,
       test: to.test,
       group: group.name,
+      theme: prepared.theme,
+      themes: Object.keys(m.themes ?? {}),
       // planJson's codes and problems are the ones the JSON shows
       ...check,
       ...planJson(check, m.parts, (m.codes as { codePattern?: string } | undefined)?.codePattern),
@@ -199,43 +214,61 @@ export async function planBroadcast(
   client: Caller,
   host: BroadcastHost,
   file: string,
-  options: { test?: boolean; vars?: Record<string, string> } = {},
+  options: { test?: boolean; vars?: Record<string, string>; at?: Date; theme?: string } = {},
 ): Promise<BroadcastPlan> {
   const prepared = await prepareBroadcast(client, host, file, options);
   return planOf(prepared, await checkBroadcast(client, prepared));
 }
 
 const WEB = /^https?:\/\/\S+$/i;
+/** Where an address sits: its part, and the card block or button it is in. */
+type Place = { block?: number; button?: string };
+const placed = (id: string, w: Place) =>
+  `part ${id}${w.block ? ` block ${w.block}` : ""}${w.button ? ` button "${w.button}"` : ""}`;
+
+/** Every link address in a part: markdown `[x](address)` in any text, and every `url` field. */
+function addresses(part: Part) {
+  const out: (Place & { where: string; raw: string })[] = [];
+  const walk = (v: unknown, at: Place, key = "") => {
+    if (typeof v === "string") {
+      if (key === "url") out.push({ where: "button", raw: v, ...at });
+      else
+        for (const m of v.matchAll(/\]\(([^)\s]*)\)/g))
+          out.push({ where: "link", raw: m[1] ?? "", ...at });
+    } else if (Array.isArray(v)) for (const x of v) walk(x, at, key);
+    else if (v && typeof v === "object") {
+      const o = v as Record<string, unknown>;
+      const here =
+        typeof o.url === "string" && typeof o.label === "string" ? { ...at, button: o.label } : at;
+      for (const [k, x] of Object.entries(o)) walk(x, here, k === "url" ? "url" : "");
+    }
+  };
+  walk({ ...part, look: { ...part.look, blocks: undefined } }, {});
+  for (const [i, b] of ((part.look?.blocks as unknown[] | undefined) ?? []).entries())
+    walk(b, { block: i + 1 });
+  return out;
+}
+
 /**
  * A link or button whose address is `{code.url}` (alone or within) renders empty or not http(s) for
  * a server whose code has no url: Discord refuses the whole message, so the plan stops it, naming
- * the part, the partner and the variable.
+ * the part (and block or button), the partner and the variable.
  */
 export function codeLinkProblems(parts: Part[], codes: Suggested[]): string[] {
   const out: string[] = [];
   for (const part of parts) {
-    const json = JSON.stringify(part);
-    if (!json.includes("{code.url")) continue;
+    if (!JSON.stringify(part).includes("{code.url")) continue;
+    const found = addresses(part).filter((a) => a.raw.includes("{code.url"));
+    const spots = found.length ? found.map((a) => placed(part.id, a)) : [`part ${part.id}`];
     for (const s of codes) {
       if (!s.code || (s.url && WEB.test(s.url))) continue;
       const who = s.partnerKeys?.join(", ") || s.serverKey || "a server";
-      out.push(
-        `part ${part.id}: {code.url} ${s.url ? `is not http(s) (${s.url})` : "renders empty"} for partner ${who}: the code source answered no url and has no fallbackUrl, so Discord would refuse the message`,
-      );
+      for (const spot of new Set(spots))
+        out.push(
+          `${spot}: {code.url} ${s.url ? `is not http(s) (${s.url})` : "renders empty"} for partner ${who}: the code source answered no url and has no fallbackUrl, so Discord would refuse the message`,
+        );
     }
   }
-  return out;
-}
-
-/** Every link address in a part: markdown `[x](address)` in any text, and every `url` field. */
-function addresses(v: unknown, out: { where: string; raw: string }[] = [], key = "") {
-  if (typeof v === "string") {
-    if (key === "url") out.push({ where: "button", raw: v });
-    else
-      for (const m of v.matchAll(/\]\(([^)\s]*)\)/g)) out.push({ where: "link", raw: m[1] ?? "" });
-  } else if (Array.isArray(v)) for (const x of v) addresses(x, out, key);
-  else if (v && typeof v === "object")
-    for (const [k, x] of Object.entries(v)) addresses(x, out, k === "url" ? "url" : "");
   return out;
 }
 
@@ -258,14 +291,29 @@ export function valueLinkProblems(parts: Part[], values: Record<string, unknown>
       if (WEB.test(shown) || (!names.length && shown)) continue;
       const v = names.length ? ` (${names.map((n) => `{${n}}`).join(", ")})` : "";
       out.push(
-        `part ${part.id}: ${a.where} address ${shown ? `is not http(s) (${shown})` : "renders empty"}${v}: Discord would refuse the message`,
+        `${placed(part.id, a)}: ${a.where} address ${shown ? `is not http(s) (${shown})` : "renders empty"}${v}: Discord would refuse the message`,
       );
     }
   return out;
 }
 
-/** The plan's link errors for a whole file: every message it can send (parts, edits, replies). */
-export function fileLinkProblems(m: Manifest, codes: Suggested[]): string[] {
-  const all = [...m.parts, ...m.edits.map((e) => e.change), ...m.replies.map((r) => r.message)];
-  return [...codeLinkProblems(all, codes), ...valueLinkProblems(all, m.values)];
+/** The plan's link errors for a whole file: every message it can send (parts, edits, replies), and each theme's version of them. */
+export function fileLinkProblems(
+  m: Manifest,
+  codes: Suggested[],
+  themes: [string, Manifest][] = [],
+): string[] {
+  const of = (f: Manifest) => {
+    const all = [...f.parts, ...f.edits.map((e) => e.change), ...f.replies.map((r) => r.message)];
+    return [...codeLinkProblems(all, codes), ...valueLinkProblems(all, f.values)];
+  };
+  const plain = of(m);
+  return [
+    ...plain,
+    ...themes.flatMap(([n, f]) =>
+      of(f)
+        .filter((x) => !plain.includes(x))
+        .map((x) => `theme ${n}: ${x}`),
+    ),
+  ];
 }

@@ -78,6 +78,8 @@ export type Sent = {
   id: string;
   clientId?: string | null;
   testMode?: boolean;
+  /** the theme the post went out in (also settings.themeUsed of a target) */
+  theme?: string | null;
   createdAt?: string;
   parts: { text: string; mediaIds?: string[]; delaySeconds?: number }[];
   targets: { channelId: string; parts?: Sent["parts"] | null; settings?: Obj }[];

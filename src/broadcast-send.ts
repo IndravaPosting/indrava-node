@@ -11,8 +11,10 @@ import {
 } from "./broadcast-prepare.ts";
 import { idempotencyKey, postBody, wirePart } from "./broadcast-wire.ts";
 import { InputError } from "./errors.ts";
+import { wireThemes } from "./themes.ts";
 
-type RunOptions = { test?: boolean; vars?: Record<string, string> };
+/** `at`: the day to show or send as (a theme is picked by it); `theme`: a name, "auto" or "none". */
+type RunOptions = { test?: boolean; vars?: Record<string, string>; at?: Date; theme?: string };
 type Send = {
   partIndex: number;
   status: string;
@@ -45,8 +47,16 @@ export async function sendBroadcast(
   const test = r.to.test;
   const reach = check.servers.reduce((n, s) => n + s.picked.length, 0);
   if (!test) await options.confirm?.(`This sends ${r.m.name} to ${reach} real partners.`);
+  // the base goes out with its themes: the server picks the theme when the post sends, so a scheduled one gets that day's
+  const { base } = r;
+  const themed = base.themes
+    ? { themes: wireThemes(base, r.files), theme: base.theme ?? "auto" }
+    : {};
   // --again: a new set of codes under new keys
-  const body = postBody(r.m, r.m.parts, r.to, r.files, again ? { codesAgain: true } : {});
+  const body = postBody(base, base.parts, r.to, r.files, {
+    ...themed,
+    ...(again && { codesAgain: true }),
+  });
   const { id } = await op<{ id: string }>(client, "posts.save", {
     ...body,
     // the same content again on purpose (only a send takes it, not a check)
@@ -170,6 +180,7 @@ export async function previewBroadcast(
     /** the partner's name and picture, for drawing the page */
     who: { name: partner.username ?? "Indrava", picture: partner.avatarUrl },
     parts,
+    theme: r.theme,
     missing,
     exitCode: (missing.length ? 1 : 0) as 0 | 1,
   };

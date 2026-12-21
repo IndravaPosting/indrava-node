@@ -10,6 +10,7 @@ import type {
   FileMessage,
   FilePart,
   FileReply,
+  FileTheme,
 } from "./broadcast-types.ts";
 import { validateBroadcastFile } from "./broadcast-validate.ts";
 
@@ -40,7 +41,12 @@ type Options<V extends string> = {
   liveValues?: BroadcastFile["liveValues"];
   settings?: BroadcastFile["settings"];
 };
-type RunOptions = { test?: boolean; vars?: Record<string, string> };
+type RunOptions = {
+  test?: boolean;
+  vars?: Record<string, string>;
+  at?: Date;
+  theme?: string;
+};
 type Api = { broadcastFile: BroadcastFileApi };
 
 export type FileBuilder<V extends string> = {
@@ -51,6 +57,10 @@ export type FileBuilder<V extends string> = {
     message: M & Check<M["text"], V>,
   ): FileBuilder<V>;
   edit(id: string, edit: FileEdit): FileBuilder<V>;
+  /** A seasonal variant: only what differs from the base. Named like a season or holiday, it goes out on those days. */
+  theme(name: string, theme: FileTheme): FileBuilder<V>;
+  /** Which theme goes out: "auto" (by the send day), "none", or a theme's name. */
+  chooseTheme(choice: "auto" | "none" | (string & {})): FileBuilder<V>;
   reply(id: string, message: Omit<FileReply, "id"> & Pick<FileMessage, "text">): FileBuilder<V>;
   /** The file as plain data: what a YAML or JSON file parses to. */
   build(): BroadcastFile;
@@ -83,6 +93,14 @@ export function file<const V extends string = never>(options: Options<V>): FileB
     edit: (id, edit) => {
       out.edits ??= [];
       out.edits.push({ ...edit, id });
+      return self;
+    },
+    theme: (name, theme) => {
+      out.themes = { ...out.themes, [name]: theme };
+      return self;
+    },
+    chooseTheme: (choice) => {
+      out.theme = choice;
       return self;
     },
     reply: (id, message) => {

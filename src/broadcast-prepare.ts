@@ -4,6 +4,7 @@ import { type FileHost, loadBroadcastFile, localFiles } from "./broadcast-file.t
 import type { Manifest } from "./broadcast-types.ts";
 import type { Files } from "./broadcast-wire.ts";
 import { InputError } from "./errors.ts";
+import { resolveTheme, type ThemeCalendar, themeProblems } from "./themes.ts";
 
 export type Group = { id: string; name: string; channelId: string | null; test: boolean };
 
@@ -17,7 +18,12 @@ export type BroadcastHost = FileHost & {
 
 /** A file loaded and checked against the account: what every send, edit and check starts from. */
 export type PreparedBroadcast = {
+  /** the file as it goes out on the send day: its theme merged in */
   m: Manifest;
+  /** the file as written (what a send hands the server, which picks the theme when it sends) */
+  base: Manifest;
+  /** the theme `m` has on, or null */
+  theme: string | null;
   files: Files;
   group: Group & { channelId: string };
   to: { channelId: string; clientId?: string; test: boolean };
@@ -94,10 +100,27 @@ export async function prepareBroadcast(
   client: Caller,
   host: BroadcastHost,
   file: string,
-  options: { test?: boolean; vars?: Record<string, string> } = {},
+  options: { test?: boolean; vars?: Record<string, string>; at?: Date; theme?: string } = {},
 ): Promise<PreparedBroadcast> {
   const test = options.test === true;
-  const m = loadBroadcastFile(host, file, options.vars);
+  const base = loadBroadcastFile(host, file, options.vars);
+  // `--at` or `--theme` pins what a send hands the server; otherwise the server picks at send time
+  const pinned = options.at !== undefined || options.theme !== undefined;
+  const choice = options.theme ?? base.theme;
+  const wantsCalendar = base.themes && (!choice || choice === "auto");
+  // a theme that does not fit its base stays off, so the plan can name the problem
+  const fits = !themeProblems(base, base.themes).length;
+  const [zone, calendar] = wantsCalendar
+    ? await Promise.all([
+        op<{ timezone: string }>(client, "settings.get").then((x) => x.timezone),
+        op<ThemeCalendar>(client, "broadcasts.codes.seasons", {}),
+      ])
+    : [undefined, undefined];
+  const day = options.at ?? new Date();
+  const picked = fits ? resolveTheme(base, day, calendar, zone, choice) : undefined;
+  const m = picked?.file ?? base;
+  const theme = picked?.theme ?? null;
+  if (base.themes && pinned) base.theme = theme ?? "none";
   const group = groupFor(m, await op<Group[]>(client, "broadcasts.groups.list"), test);
   const [files, clientId] = await Promise.all([
     uploaded(client, host, m),
@@ -105,6 +128,8 @@ export async function prepareBroadcast(
   ]);
   return {
     m,
+    base,
+    theme,
     files,
     group,
     to: { channelId: group.channelId, test, ...(clientId && { clientId }) },

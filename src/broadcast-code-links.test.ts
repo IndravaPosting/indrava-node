@@ -55,3 +55,43 @@ test("the plan's file check: a NOTAURL or empty {value.x} link fails, a real htt
   );
   expect(fileLinkProblems(file("[Shop]({value.shop})"), [])).toEqual([]);
 });
+
+test("a link in a card block or a button names the block and the button", () => {
+  const p = {
+    id: "card",
+    text: "",
+    look: {
+      blocks: [
+        { text: "hi" },
+        { section: { accessory: { button: { label: "Go", url: "{value.nope|}" } } } },
+      ],
+    },
+  } as unknown as Part;
+  expect(valueLinkProblems([p])[0]).toMatch(
+    /^part card block 2 button "Go": button address renders empty/,
+  );
+  const b = {
+    id: "card",
+    text: "x",
+    buttons: [{ label: "Buy", url: "{code.url}" }],
+  } as unknown as Part;
+  expect(
+    codeLinkProblems([b], [{ code: "X1", url: null, partnerKeys: ["actify"] } as never])[0],
+  ).toMatch(/^part card button "Buy": \{code\.url\} renders empty for partner actify/);
+});
+
+test("the plan checks each theme's version of the parts", () => {
+  const part = (text: string) => ({
+    id: "card",
+    text,
+    media: [],
+    embeds: [],
+    buttons: [],
+    look: {},
+  });
+  const m = { parts: [part("[a](https://x.net)")], edits: [], replies: [], values: {} };
+  const themed = { ...m, parts: [part("[a]({value.gone|})")] };
+  expect(fileLinkProblems(m as never, [], [["xmas", themed as never]])).toEqual([
+    "theme xmas: part card: link address renders empty ({value.gone}): Discord would refuse the message",
+  ]);
+});
