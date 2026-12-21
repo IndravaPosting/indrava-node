@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.6
+
+- `campaign.edit` (PATCH, `CampaignEdit` → `CampaignDiff`), `campaign.unhold`, `campaign.promote`; `campaign.export` is typed as `create`'s input; `campaign.move` takes `onlyStart`.
+
 ## 0.8.5
 
 - `CampaignInput.test`: a test campaign (runs for real on test partners only, marked TEST).

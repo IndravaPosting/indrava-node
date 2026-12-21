@@ -68,6 +68,51 @@ export type Decision = CampaignWrite & {
   excludeServers?: string[];
   reason?: string;
 };
+/** `PATCH /campaigns/{id}`: only the fields given change; `version` (from status or export) makes a stale edit a 409. */
+export type CampaignEdit = CampaignWrite & {
+  version?: number;
+  /** change it even when a send is due within the freeze window */
+  force?: boolean;
+  at?: string;
+  /** move only the start; holds, confirmations and edits stay where they are */
+  onlyStart?: boolean;
+  tz?: string;
+  /** null: no end */
+  endsAt?: string | null;
+  name?: string;
+  theme?: string;
+  spread?: { minutes: number; order?: string } | null;
+  confirm?: {
+    before: unknown;
+    lead?: string;
+    timeout?: string;
+    onTimeout?: string;
+    by?: string;
+  } | null;
+  /** replaces every hold */
+  holds?: CampaignEditHold[];
+  /** new holds, or changes to those servers' holds */
+  holdsAdd?: CampaignEditHold[];
+  holdsRemove?: string[];
+  serversAdd?: string[];
+  serversRemove?: string[];
+  file?: Obj;
+  post?: Obj;
+  notify?: unknown;
+};
+export type CampaignEditHold = {
+  server: string;
+  until?: string;
+  onRelease?: "send" | "skip" | "ask";
+  reason?: string;
+};
+export type CampaignDiff = {
+  dryRun: boolean;
+  version: number;
+  diff: { field: string; server?: string; old: unknown; new: unknown }[];
+  refused?: { field: string; why: string }[];
+  campaign?: CampaignRow;
+};
 export type Subscribe = {
   /** a campaign id, or "all" */
   campaign: string;
@@ -114,10 +159,20 @@ export function campaignApi(get: () => Req) {
     logs: (id: string, o: { limit?: number } = {}) => r("GET", withQuery(at(id, "/logs"), o)),
     /** What a new file would change; saves nothing. */
     diff: (id: string, file: Obj) => post(id, "/diff", { file }),
-    /** The time, window, zone and settings the campaign runs with. */
-    export: (id: string) => r("GET", at(id, "/export")),
-    move: (id: string, when: string, o: CampaignWrite & { endsAt?: string } = {}) =>
-      post(id, "/move", { ...o, at: when }),
+    /** The campaign as `create`'s input (name, at, tz, test, file, config, post): edit it and create again. */
+    export: (id: string) => r<CampaignInput & { version?: number }>("GET", at(id, "/export")),
+    /** Holds, confirmations and edits move with the start unless `onlyStart`. */
+    move: (
+      id: string,
+      when: string,
+      o: CampaignWrite & { endsAt?: string; onlyStart?: boolean } = {},
+    ) => post(id, "/move", { ...o, at: when }),
+    edit: (id: string, input: CampaignEdit) => r<CampaignDiff>("PATCH", at(id), input),
+    unhold: (id: string, names: string[], o: CampaignWrite = {}) =>
+      post(id, "/unhold", { ...o, servers: names }) as Promise<CampaignDiff>,
+    /** A copy of a test campaign as a live one at `at`. */
+    promote: (id: string, o: CampaignWrite & { at: string; name?: string; tz?: string }) =>
+      post(id, "/promote", o),
     pause: (id: string, o: CampaignWrite = {}) => post(id, "/pause", o),
     resume: (id: string, o: CampaignWrite = {}) => post(id, "/resume", o),
     cancel: (id: string, o: CampaignWrite & { deleteMessages?: boolean } = {}) =>
