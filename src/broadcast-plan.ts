@@ -1,0 +1,202 @@
+// What would stop or spoil a send, found without sending: `plan`, and the check every send starts with.
+import { type Caller, op } from "./broadcast-call.ts";
+import { codeLines, planJson, type Suggested, suggestCodes } from "./broadcast-codes.ts";
+import { broadcastMessages, emptyValues } from "./broadcast-file.ts";
+import {
+  type BroadcastHost,
+  type PreparedBroadcast,
+  prepareBroadcast,
+} from "./broadcast-prepare.ts";
+import type { Part } from "./broadcast-types.ts";
+import { isCard, postBody } from "./broadcast-wire.ts";
+
+export type Problem = { message: string; severity?: string; code?: string; part?: number };
+export type Server = {
+  serverName: string;
+  picked: string[];
+  skipped: { partnerKey: string; reason: string }[];
+};
+/** Who one part pings at one partner, by role name (the plan's `--json` `pings`). */
+export type PartPings = {
+  part: string;
+  partnerId: string;
+  partner: string;
+  roles: { name: string; id: string; status: string }[];
+  here: boolean;
+  everyone: boolean;
+};
+type Dry = {
+  servers: Server[];
+  refused: string[];
+  pings?: Omit<PartPings, "part">[];
+  warnings?: string[];
+};
+export type BroadcastCheck = {
+  servers: Server[];
+  /** per part and partner, when the file sets `ping` or `pingOverrides` */
+  pings: PartPings[];
+  codes: Suggested[];
+  problems: Problem[];
+  /** the problems that stop the send: `severity` "error" (or none) */
+  errors: Problem[];
+};
+
+export const NO_WAY_BACK =
+  "Discord never turns a sent card back into a classic message: keep layout: card (or blocks), or unsend and send again";
+const isError = (p: Problem) => (p.severity ?? "error") === "error";
+
+/** One dry run per part: a part's own `ping` is the only thing that differs between them. */
+function dryRuns(client: Caller, m: PreparedBroadcast["m"], groupId: string, test: boolean) {
+  const top = m.settings as { ping?: unknown; pingOverrides?: unknown };
+  const asks =
+    top.ping !== undefined ||
+    top.pingOverrides !== undefined ||
+    m.parts.some((p) => p.look.ping !== undefined);
+  return (asks ? m.parts : m.parts.slice(0, 1)).map((p) =>
+    op<Dry>(client, "broadcasts.preview", {
+      dryRun: true,
+      groupId,
+      ...(test && { audience: "test" }),
+      ...(asks && {
+        ping: p.look.ping ?? top.ping,
+        ...(top.pingOverrides !== undefined && { pingOverrides: top.pingOverrides }),
+      }),
+    }),
+  );
+}
+
+/** Everything that would stop or spoil the send: the parts, then each edit and reply as it would be. */
+export async function checkBroadcast(
+  client: Caller,
+  { m, files, group, to }: PreparedBroadcast,
+): Promise<BroadcastCheck> {
+  const versions: { where: string; parts: Part[] }[] = [
+    { where: "", parts: m.parts },
+    ...m.edits.map((e) => ({
+      where: `edit ${e.id}: `,
+      parts: m.parts.map((p, i) => (i === e.part ? { ...e.change, delay: p.delay } : p)),
+    })),
+    ...m.replies.map((r) => ({ where: `reply ${r.id}: `, parts: [r.message] })),
+  ];
+  const emoji = broadcastMessages(m).some(({ part }) =>
+    /\{emoji:|<a?:\w+:\d+>/.test(JSON.stringify([part.text, part.embeds, part.buttons, part.look])),
+  );
+  const dry = dryRuns(client, m, group.id, to.test);
+  const [partners, ...rest] = await Promise.all([
+    emoji ? op<{ key: string; externalEmoji?: string }[]>(client, "broadcasts.partners.list") : [],
+    ...dry,
+    ...versions.map((v) =>
+      op<Problem[] | { problems: Problem[] }>(
+        client,
+        "posts.validate",
+        postBody(m, v.parts, to, files),
+      ),
+    ),
+  ]);
+  const plans = rest.slice(0, dry.length) as Dry[];
+  const answers = rest.slice(dry.length) as (Problem[] | { problems: Problem[] })[];
+  const plan = plans[0] as Dry;
+  const found = answers.flatMap((a, i) =>
+    (Array.isArray(a) ? a : a.problems).map((p) => ({
+      ...p,
+      message: `${versions[i]?.where}${p.part === undefined || i ? "" : `part ${m.parts[p.part]?.id}: `}${p.message}${p.code === "first_live_needs_confirm" ? " (in the file: settings: { confirm: true })" : ""}`,
+    })),
+  );
+  // an unchanged part says the same in every edit
+  const seen = new Set<string>();
+  const problems = found.filter((p) => {
+    const key = p.message.replace(/^(edit|reply|part) [^:]+: /, "");
+    return seen.has(key) ? false : !!seen.add(key);
+  });
+  // a ping the file asks for: the names the plan could not find, a role that is gone, a double ping
+  const warned = new Set(plans.flatMap((d) => d.warnings ?? []));
+  problems.push(...[...warned].map((message) => ({ message, severity: "warn" })));
+  problems.push(...emptyValues(m).map((message) => ({ message, severity: "error" })));
+  problems.push(
+    ...plan.refused.map((name) => ({
+      message: `a test send would reach the live partner ${name}: mark it as a test partner or take it out of the group`,
+      severity: "error",
+    })),
+  );
+  problems.push(
+    ...m.edits
+      .filter((e) => isCard(m.parts[e.part] as Part) && !isCard(e.change))
+      .map((e) => ({ message: `edit ${e.id}: ${NO_WAY_BACK}`, severity: "error" })),
+  );
+  const picked = new Set(plan.servers.flatMap((s) => s.picked));
+  if (!picked.size)
+    problems.push({
+      message: `${group.name} reaches no partner: each one is left out, or the group is empty`,
+      severity: "error",
+    });
+  for (const [state, what] of [
+    [
+      "no",
+      "do not show custom emoji: {emoji:name|fallback} shows its fallback, a pasted one its name",
+    ],
+    [
+      "unknown",
+      "may not show custom emoji (not known yet: indrava broadcasts check --group <id> learns it where the bot is in the server): write {emoji:name|fallback}",
+    ],
+  ] as const) {
+    const keys = partners.filter((p) => picked.has(p.key) && p.externalEmoji === state);
+    if (keys.length)
+      problems.push({
+        message: `${keys.length} partner(s) ${what} (${keys.map((p) => p.key).join(", ")})`,
+        severity: "info",
+      });
+  }
+  // each server's code, window and discount as the file would mint them (nothing is minted)
+  const codes = await suggestCodes(client, m, group.id, to.test);
+  problems.push(...codeLines(codes).problems);
+  const pings = plans.flatMap((d, i) =>
+    (d.pings ?? []).map((x) => ({ part: m.parts[i]?.id ?? String(i), ...x })),
+  );
+  return { servers: plan.servers, pings, codes, problems, errors: problems.filter(isError) };
+}
+
+export type BroadcastPlan = {
+  prepared: PreparedBroadcast;
+  check: BroadcastCheck;
+  /** no error stops the send */
+  ready: boolean;
+  /** What `plan --json` prints. */
+  json: Record<string, unknown>;
+  /** 0 when ready; otherwise `failCode`: 2 for `plan`, 1 for a `send` that stopped. */
+  exitCode: 0 | 1 | 2;
+};
+
+/** The plan of a prepared file: the check, and its `--json` form. `failCode`: the exit code when it is not ready. */
+export function planOf(
+  prepared: PreparedBroadcast,
+  check: BroadcastCheck,
+  failCode: 1 | 2 = 2,
+): BroadcastPlan {
+  const { m, group, to, files } = prepared;
+  return {
+    prepared,
+    check,
+    ready: !check.errors.length,
+    json: {
+      ready: !check.errors.length,
+      test: to.test,
+      group: group.name,
+      // planJson's codes and problems are the ones the JSON shows
+      ...check,
+      ...planJson(check, m.parts, (m.codes as { codePattern?: string } | undefined)?.codePattern),
+      files,
+    },
+    exitCode: check.errors.length ? failCode : 0,
+  };
+}
+
+/** `indrava broadcast plan`: the file checked against the account, nothing sent. */
+export async function planBroadcast(
+  client: Caller,
+  host: BroadcastHost,
+  file: string,
+  options: { test?: boolean; vars?: Record<string, string> } = {},
+): Promise<BroadcastPlan> {
+  const prepared = await prepareBroadcast(client, host, file, options);
+  return planOf(prepared, await checkBroadcast(client, prepared));
+}

@@ -1,4 +1,4 @@
-import type { WebhookEvent } from "./operations.ts";
+import type { WebhookEvent } from "./webhook-events.ts";
 
 export type WebhookHeaders = Headers | Record<string, string | string[] | undefined>;
 export type VerifyOptions = {
@@ -31,13 +31,17 @@ export async function verifyWebhook(
   options: VerifyOptions = {},
 ): Promise<WebhookEvent> {
   const header = (name: string) => {
-    const value = headers instanceof Headers ? headers.get(name) : (headers[name] ?? headers[name.toLowerCase()]);
+    const value =
+      headers instanceof Headers
+        ? headers.get(name)
+        : (headers[name] ?? headers[name.toLowerCase()]);
     return Array.isArray(value) ? value[0] : (value ?? undefined);
   };
   const id = header("webhook-id");
   const timestamp = header("webhook-timestamp");
   const signatures = header("webhook-signature");
-  if (!id || !timestamp || !signatures) throw new WebhookVerificationError("Missing webhook headers");
+  if (!id || !timestamp || !signatures)
+    throw new WebhookVerificationError("Missing webhook headers");
   const now = options.now ?? Math.floor(Date.now() / 1000);
   if (!/^\d+$/.test(timestamp) || Math.abs(now - Number(timestamp)) > (options.tolerance ?? 300))
     throw new WebhookVerificationError("Webhook timestamp is too old or too new");

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { signWebhook } from "./sign.ts";
 import { verifyWebhook, WebhookVerificationError } from "./webhooks.ts";
 
 // the official Standard Webhooks test vector
@@ -32,4 +33,9 @@ test("a wrong body, stale timestamp or missing header fails", async () => {
   await expect(verifyWebhook(body, missing, secret, { now })).rejects.toThrow(
     WebhookVerificationError,
   );
+});
+
+test("signWebhook output verifies", async () => {
+  const h = await signWebhook(secret, body, { now: now * 1000 });
+  expect(await verifyWebhook(body, h, secret, { now })).toEqual({ test: 2432232314 });
 });

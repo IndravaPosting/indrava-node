@@ -1,22 +1,46 @@
 {
   "name": "@indrava/sdk",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "description": "Typed client for the Indrava API (social media scheduler). No runtime dependencies.",
   "license": "MIT",
-  "keywords": ["indrava", "social-media", "scheduler", "api", "sdk"],
+  "keywords": [
+    "indrava",
+    "social-media",
+    "scheduler",
+    "api",
+    "sdk"
+  ],
   "homepage": "https://github.com/IndravaPosting/indrava-node#readme",
-  "repository": { "type": "git", "url": "git+https://github.com/IndravaPosting/indrava-node.git" },
-  "bugs": { "url": "https://github.com/IndravaPosting/indrava-node/issues" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IndravaPosting/indrava-node.git"
+  },
+  "bugs": {
+    "url": "https://github.com/IndravaPosting/indrava-node/issues"
+  },
   "type": "module",
   "sideEffects": false,
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
-  "files": ["dist", "README.md", "LICENSE", "CHANGELOG.md"],
-  "publishConfig": { "access": "public", "provenance": true },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "generate": "tsx scripts/regenerate.ts",
     "build": "rm -rf dist && tsc -p tsconfig.build.json",

@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
-import { generate, typeOf } from "../scripts/generate.ts";
-import { buildRequest, createClient, IndravaError, matchChannels } from "./index.ts";
+import { generate, typeOf } from "./generate.ts";
+import { buildRequest, createClient, IndravaError } from "./index.ts";
 
 test("operations.ts is what the OpenAPI document generates", () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  // stale? run: npm run generate
-  expect(read("./operations.ts")).toBe(generate(JSON.parse(read("../openapi.json"))));
+  // stale? run: node --env-file=.env scripts/api-docs.ts
+  expect(read("./operations.ts")).toBe(
+    generate(JSON.parse(read("../../../deploy/forumulate/openapi.json"))),
+  );
 });
 
 test("a schema becomes a type, and what it cannot say becomes unknown", () => {
@@ -50,7 +52,7 @@ test("an input is split over the path, the query string and the body", () => {
 
 test("the client calls with the bearer, pages by cursor, and throws what the API said", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>();
-  const client = createClient({ token: () => "ak_1", baseUrl: "https://api.test/", maxRetries: 0, fetch });
+  const client = createClient({ token: () => "ak_1", baseUrl: "https://api.test/", fetch });
 
   fetch.mockResolvedValueOnce(Response.json({ id: "p1" }));
   expect(
@@ -78,13 +80,24 @@ test("the client calls with the bearer, pages by cursor, and throws what the API
   expect(ids).toEqual(["a", "b", "c"]);
   expect(fetch.mock.calls[2]?.[0]).toBe("https://api.test/api/v1/posts?limit=2&cursor=b");
 
-  fetch.mockResolvedValueOnce(
+  // a 429 is sent again after Retry-After, 5 times, then thrown
+  const limited = () =>
     Response.json(
       { code: "TOO_MANY_REQUESTS", message: "Rate limit exceeded" },
       { status: 429, headers: { "retry-after": "12" } },
-    ),
-  );
-  const error = await client.tags.list().catch((e) => e);
+    );
+  vi.useFakeTimers();
+  fetch.mockResolvedValueOnce(limited()).mockResolvedValueOnce(Response.json([]));
+  const retried = client.tags.list();
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(await retried).toEqual([]);
+  const before = fetch.mock.calls.length;
+  for (let i = 0; i < 6; i++) fetch.mockResolvedValueOnce(limited());
+  const failing = client.tags.list().catch((e) => e);
+  await vi.advanceTimersByTimeAsync(5 * 12_000);
+  const error = await failing;
+  vi.useRealTimers();
+  expect(fetch.mock.calls.length - before).toBe(6);
   expect(error).toBeInstanceOf(IndravaError);
   expect(error).toMatchObject({ status: 429, code: "TOO_MANY_REQUESTS", retryAfter: 12 });
 
@@ -173,48 +186,49 @@ test("waitUntilSettled polls until the post is out, failed or partial", async ()
   );
 });
 
-test("a 429 is retried after its Retry-After, then the answer is returned", async () => {
+test("waitUntilSettled keeps polling while a published post has parts left", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>();
-  const client = createClient({ token: "k", baseUrl: "https://api.test", fetch });
+  const client = createClient({ token: "ak_1", baseUrl: "https://api.test", fetch });
+  fetch
+    .mockResolvedValueOnce(Response.json({ id: "p1", status: "published", delivered: false }))
+    .mockResolvedValueOnce(Response.json({ id: "p1", status: "published", delivered: true }));
+  await client.waitUntilSettled("p1", { interval: 1 });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("request: default headers, an empty answer, a gateway page is its status line, a 404 names the address", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const client = createClient({
+    token: "ak_1",
+    baseUrl: "https://api.test",
+    fetch,
+    headers: { "x-indrava-client": "cli" },
+  });
+  fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  expect(await client.request("DELETE", "/posts/p1", undefined, { "x-a": "b" })).toBeUndefined();
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({
+    method: "DELETE",
+    headers: { authorization: "Bearer ak_1", "x-indrava-client": "cli", "x-a": "b" },
+  });
+  // a read is sent again on a 503; the page's markup is not the message
+  vi.useFakeTimers();
   fetch
     .mockResolvedValueOnce(
-      Response.json({ message: "slow down" }, { status: 429, headers: { "retry-after": "0" } }),
+      new Response("<html>", { status: 503, statusText: "Service Unavailable" }),
     )
-    .mockResolvedValueOnce(Response.json([]));
-  expect(await client.channels.list()).toEqual([]);
-  expect(fetch).toHaveBeenCalledTimes(2);
-  fetch.mockClear();
-  fetch.mockResolvedValue(
-    Response.json({ message: "no" }, { status: 429, headers: { "retry-after": "0" } }),
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  const read = client.request("GET", "/me");
+  await vi.advanceTimersByTimeAsync(500);
+  expect(await read).toEqual({ ok: true });
+  vi.useRealTimers();
+  // a write is not
+  fetch.mockResolvedValueOnce(
+    new Response("<html>", { status: 503, statusText: "Service Unavailable" }),
   );
-  await expect(client.channels.list()).rejects.toMatchObject({ status: 429 });
-  expect(fetch).toHaveBeenCalledTimes(3); // the call and two retries
-});
-
-test("the key and the base URL come from the environment by default", async () => {
-  vi.stubEnv("INDRAVA_API_KEY", "env_key");
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({}));
-  await createClient({ fetch }).info.me();
-  expect(fetch.mock.calls[0]?.[0]).toBe("https://api.indrava.net/api/v1/me");
-  expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ authorization: "Bearer env_key" });
-  vi.stubEnv("INDRAVA_API_KEY", "");
-  expect(() => createClient({ fetch })).toThrow("INDRAVA_API_KEY");
-  vi.unstubAllEnvs();
-});
-
-test("matchChannels: an id, a set, a platform, a handle or a name; several is an error", () => {
-  const chs = [
-    { id: "c1", name: "Crossly", provider: "instagram", handle: "crosslycommerce" },
-    { id: "c2", name: "Crossly", provider: "tiktok", handle: null },
-    { id: "c3", name: "Partners", provider: "discord-broadcast", broadcast: true },
-  ];
-  const sets = [{ name: "Launch", channelIds: ["c2"] }];
-  expect(matchChannels("@crosslycommerce", chs, sets)).toEqual(["c1"]);
-  expect(matchChannels("tiktok", chs, sets)).toEqual(["c2"]);
-  expect(matchChannels("launch", chs, sets)).toEqual(["c2"]);
-  expect(matchChannels("all", chs, sets)).toEqual(["c1", "c2"]);
-  expect(matchChannels("all+broadcast", chs, sets)).toEqual(["c1", "c2", "c3"]);
-  expect(matchChannels("partners", chs, sets)).toEqual(["c3"]);
-  expect(matchChannels("all", chs, sets)).toEqual(["c1", "c2"]);
-  expect(() => matchChannels("crossly", chs, sets)).toThrow(/matches 2/);
+  await expect(client.request("POST", "/posts", { a: 1 })).rejects.toMatchObject({
+    status: 503,
+    message: "Service Unavailable",
+  });
+  fetch.mockResolvedValueOnce(Response.json({ message: "No such API path" }, { status: 404 }));
+  await expect(client.request("GET", "/nope")).rejects.toBeInstanceOf(IndravaError);
 });
