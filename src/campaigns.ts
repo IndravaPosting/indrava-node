@@ -43,6 +43,8 @@ export type CampaignInput = CampaignWrite & {
   at: string;
   tz?: string;
   config?: Obj;
+  /** a test campaign: runs for real on test partners only, marked TEST */
+  test?: boolean;
   /** a broadcast file prepared as `broadcast send` posts it (`postBody`): the campaign sends that, held servers later as waves of their own */
   post?: Obj;
   clientId?: string | null;

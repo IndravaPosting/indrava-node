@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.5
+
+- `CampaignInput.test`: a test campaign (runs for real on test partners only, marked TEST).
+
 ## 0.8.4
 
 - `codesAt` matches a late-wave server by server key, `partner:` key, partner keys or name, in any case; such rows carry `mintedAtRelease` and `codeLines` prints "minted at release".
