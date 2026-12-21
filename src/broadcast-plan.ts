@@ -81,6 +81,9 @@ function dryRuns(client: Caller, m: PreparedBroadcast["m"], groupId: string, tes
 export async function checkBroadcast(
   client: Caller,
   { m, base, files, group, to }: PreparedBroadcast,
+  // when each server's message goes out (a campaign: its start, a held server its release):
+  // "send", {mon}{dd} and the window resolve against it; else now
+  when: { sendAt?: Date; sendAtOf?: Record<string, Date> } = {},
 ): Promise<BroadcastCheck> {
   const versionsOf = (f: Manifest, at: string) => [
     ...f.edits.map((e) => ({
@@ -185,7 +188,19 @@ export async function checkBroadcast(
       });
   }
   // each server's code, window and discount as the file would mint them (nothing is minted)
-  const codes = withoutLeftOut(await suggestCodes(client, m, group.id, to.test), uncoded);
+  const suggest = (at?: Date) => suggestCodes(client, m, group.id, to.test, undefined, at);
+  const first = await suggest(when.sendAt);
+  const later = new Map<number, Suggested[]>();
+  for (const at of Object.values(when.sendAtOf ?? {}))
+    if (!later.has(+at)) later.set(+at, await suggest(at));
+  const atOf = (k: string | null) => (k ? when.sendAtOf?.[k] : undefined);
+  const codes = withoutLeftOut(
+    first.map((s) => {
+      const at = atOf(s.serverKey);
+      return (at && later.get(+at)?.find((x) => x.serverKey === s.serverKey)) || s;
+    }),
+    uncoded,
+  );
   problems.push(...codeLines(codes).problems);
   problems.push(
     ...[...fileLinkProblems(m, codes, themed)].map((message) => ({ message, severity: "error" })),

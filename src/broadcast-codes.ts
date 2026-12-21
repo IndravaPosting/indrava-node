@@ -38,13 +38,14 @@ export async function suggestCodes(
   groupId: string,
   test: boolean,
   partnerIds?: string[],
+  sendAt: Date = new Date(),
 ): Promise<Suggested[]> {
   if (!m.codes) return [];
   const r = await op<Suggested[] | { servers: Suggested[] }>(client, "broadcasts.codes.suggest", {
     groupId,
     codes: m.codes,
     fileName: m.name,
-    sendAt: new Date().toISOString(),
+    sendAt: sendAt.toISOString(),
     test,
     ...(partnerIds && { partnerIds }),
   });

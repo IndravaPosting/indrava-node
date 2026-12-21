@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+
+- `checkBroadcast(client, prepared, { sendAt?, sendAtOf? })`: codes are suggested as of that send time (`sendAtOf` per server key); `suggestCodes` takes `sendAt`.
+
 ## 0.8.1
 
 - `sendBody(prepared, settings?)`: the POST /posts body `sendBroadcast` makes of a prepared file. `campaign.create` takes `post` (that body): the campaign sends the file as `broadcast send` would, held servers later as posts of their own. A campaign block's `endsAt: null` (or `"none"`) means no end (`campaignConfig` gives `lengthHours: null`).
