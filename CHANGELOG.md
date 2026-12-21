@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0
+## 0.3.1
 
 - Operations: `OPERATIONS` carries each operation's `scope`, `paged` (`cursor` or `offset`) and
   `deprecated`; `API_VERSION`; the `ReasonCode` and `PagedId` types. Every operation of the served
