@@ -1,6 +1,6 @@
 // What would stop or spoil a send, found without sending: `plan`, and the check every send starts with.
 import { type Caller, op } from "./broadcast-call.ts";
-import { codeLines, planJson, type Suggested, suggestCodes } from "./broadcast-codes.ts";
+import { codeLines, codesAt, planJson, type Suggested, suggestCodes } from "./broadcast-codes.ts";
 import { broadcastMessages, emptyValues } from "./broadcast-file.ts";
 import {
   blockedText,
@@ -188,17 +188,8 @@ export async function checkBroadcast(
       });
   }
   // each server's code, window and discount as the file would mint them (nothing is minted)
-  const suggest = (at?: Date) => suggestCodes(client, m, group.id, to.test, undefined, at);
-  const first = await suggest(when.sendAt);
-  const later = new Map<number, Suggested[]>();
-  for (const at of Object.values(when.sendAtOf ?? {}))
-    if (!later.has(+at)) later.set(+at, await suggest(at));
-  const atOf = (k: string | null) => (k ? when.sendAtOf?.[k] : undefined);
   const codes = withoutLeftOut(
-    first.map((s) => {
-      const at = atOf(s.serverKey);
-      return (at && later.get(+at)?.find((x) => x.serverKey === s.serverKey)) || s;
-    }),
+    await codesAt((at) => suggestCodes(client, m, group.id, to.test, undefined, at), when),
     uncoded,
   );
   problems.push(...codeLines(codes).problems);

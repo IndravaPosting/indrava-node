@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3
+
+- `codesAt(suggest, { sendAt, sendAtOf })`; `clockIn(iso, zone)`; `codeLines` prints windows in their zone's clock (UTC with "Z" when there is none).
+
 ## 0.8.2
 
 - `checkBroadcast(client, prepared, { sendAt?, sendAtOf? })`: codes are suggested as of that send time (`sendAtOf` per server key); `suggestCodes` takes `sendAt`.

@@ -56,6 +56,43 @@ const say = (p: Problem) => (typeof p === "string" ? p : (p.message ?? p.code ??
 const deal = (d: Suggested["discount"]) =>
   !d ? "" : d.type === "percent" ? `${d.value}%` : `${d.currency === "EUR" ? "€" : "$"}${d.value}`;
 
+/**
+ * Each server's code as of its own send: `sendAt` for most, `sendAtOf[serverKey]` for one sent
+ * later (a campaign's late wave). One ask per distinct time.
+ */
+export async function codesAt(
+  suggest: (at?: Date) => Promise<Suggested[]>,
+  when: { sendAt?: Date; sendAtOf?: Record<string, Date> } = {},
+): Promise<Suggested[]> {
+  const first = await suggest(when.sendAt);
+  const later = new Map<number, Suggested[]>();
+  for (const at of Object.values(when.sendAtOf ?? {}))
+    if (!later.has(+at)) later.set(+at, await suggest(at));
+  return first.map((s) => {
+    const at = when.sendAtOf?.[s.serverKey];
+    return (at && later.get(+at)?.find((x) => x.serverKey === s.serverKey)) || s;
+  });
+}
+
+/** An instant as the clock reads in `zone` ("2026-12-22T18:00"); without a zone, UTC with "Z". */
+export function clockIn(iso: string, zone?: string | null): string {
+  if (!zone) return `${iso.slice(0, 16)}Z`;
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+      .formatToParts(new Date(iso))
+      .map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
 /** The plan's lines for the codes; a problem is an error (it stops the send) unless the API calls it a warning. */
 export function codeLines(list: Suggested[]) {
   const level = (p: Problem) => (typeof p !== "string" && p.level === "warn" ? "warn" : "error");
@@ -77,8 +114,8 @@ export function codeLines(list: Suggested[]) {
         "CODE",
         s.serverKey,
         s.code ?? "(none)",
-        `${s.window?.startsAt?.slice(0, 16) ?? "now"} to ${s.window?.endsAt?.slice(0, 16) ?? "never"}${s.timezone ? ` ${s.timezone}` : ""}`,
-        s.window?.expiresAt ? `expires ${s.window.expiresAt.slice(0, 16)}` : "",
+        `${s.window?.startsAt ? clockIn(s.window.startsAt, s.timezone) : "now"} to ${s.window?.endsAt ? clockIn(s.window.endsAt, s.timezone) : "never"}${s.timezone ? ` ${s.timezone}` : ""}`,
+        s.window?.expiresAt ? `expires ${clockIn(s.window.expiresAt, s.timezone)}` : "",
         deal(s.discount),
         s.fallback ? "FALLBACK" : "",
         s.override ? `override ${s.override}` : "",
