@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Operations for edits of a sent post: `dryRun` on edit-all and scheduled edits answers `preview`, each partner's edited message with its variables filled; `GET /broadcasts/sends/{sendId}` and `?include=rendered` on the sends list read what a partner's message says now.
+
 ## 0.4.4
 
 - `plan` and `preview` refuse a link or button address made of `{value.x}` that renders empty or not http(s), its default included (`{value.coupon_code|NOTAURL}`, `{value.no_such_link|}`), naming the part and the variable. 0.4.3 had the check but never ran it.
