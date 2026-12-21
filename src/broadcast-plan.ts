@@ -2,6 +2,7 @@
 import { type Caller, op } from "./broadcast-call.ts";
 import { codeLines, planJson, type Suggested, suggestCodes } from "./broadcast-codes.ts";
 import { broadcastMessages, emptyValues } from "./broadcast-file.ts";
+import { blockedText, type PingPartner, resolvePings, ruleText } from "./broadcast-pings.ts";
 import {
   type BroadcastHost,
   type PreparedBroadcast,
@@ -49,10 +50,11 @@ const isError = (p: Problem) => (p.severity ?? "error") === "error";
 
 /** One dry run per part: a part's own `ping` is the only thing that differs between them. */
 function dryRuns(client: Caller, m: PreparedBroadcast["m"], groupId: string, test: boolean) {
-  const top = m.settings as { ping?: unknown; pingOverrides?: unknown };
+  const top = m.settings as { ping?: unknown; pingOverrides?: unknown; exclude?: unknown };
   const asks =
     top.ping !== undefined ||
     top.pingOverrides !== undefined ||
+    top.exclude !== undefined ||
     m.parts.some((p) => p.look.ping !== undefined);
   return (asks ? m.parts : m.parts.slice(0, 1)).map((p) =>
     op<Dry>(client, "broadcasts.preview", {
@@ -62,6 +64,7 @@ function dryRuns(client: Caller, m: PreparedBroadcast["m"], groupId: string, tes
       ...(asks && {
         ping: p.look.ping ?? top.ping,
         ...(top.pingOverrides !== undefined && { pingOverrides: top.pingOverrides }),
+        ...(top.exclude !== undefined && { exclude: top.exclude }),
       }),
     }),
   );
@@ -93,8 +96,12 @@ export async function checkBroadcast(
     /\{emoji:|<a?:\w+:\d+>/.test(JSON.stringify([part.text, part.embeds, part.buttons, part.look])),
   );
   const dry = dryRuns(client, m, group.id, to.test);
-  const [partners, ...rest] = await Promise.all([
-    emoji ? op<{ key: string; externalEmoji?: string }[]>(client, "broadcasts.partners.list") : [],
+  const [partners, workspace, ...rest] = await Promise.all([
+    op<(PingPartner & { key: string; externalEmoji?: string })[]>(
+      client,
+      "broadcasts.partners.list",
+    ),
+    op<{ allowEveryone?: boolean }>(client, "broadcasts.settings.get"),
     ...dry,
     ...versions.map((v) =>
       op<Problem[] | { problems: Problem[] }>(
@@ -107,6 +114,7 @@ export async function checkBroadcast(
   const plans = rest.slice(0, dry.length) as Dry[];
   const answers = rest.slice(dry.length) as (Problem[] | { problems: Problem[] })[];
   const plan = plans[0] as Dry;
+  const { rows, warns, left, uncoded } = pingsOf(m, plan, partners, group, workspace.allowEveryone);
   const found = answers.flatMap((a, i) =>
     (Array.isArray(a) ? a : a.problems).map((p) => ({
       ...p,
@@ -137,7 +145,8 @@ export async function checkBroadcast(
       .filter((e) => isCard(m.parts[e.part] as Part) && !isCard(e.change))
       .map((e) => ({ message: `edit ${e.id}: ${NO_WAY_BACK}`, severity: "error" })),
   );
-  const picked = new Set(plan.servers.flatMap((s) => s.picked));
+  problems.push(...warns.map((message) => ({ message, severity: "warn" })));
+  const picked = new Set(plan.servers.flatMap((s) => s.picked).filter((k) => !left.has(k)));
   if (!picked.size)
     problems.push({
       message: `${group.name} reaches no partner: each one is left out, or the group is empty`,
@@ -153,7 +162,9 @@ export async function checkBroadcast(
       "may not show custom emoji (not known yet: indrava broadcasts check --group <id> learns it where the bot is in the server): write {emoji:name|fallback}",
     ],
   ] as const) {
-    const keys = partners.filter((p) => picked.has(p.key) && p.externalEmoji === state);
+    const keys = (emoji ? partners : []).filter(
+      (p) => picked.has(p.key) && p.externalEmoji === state,
+    );
     if (keys.length)
       problems.push({
         message: `${keys.length} partner(s) ${what} (${keys.map((p) => p.key).join(", ")})`,
@@ -161,15 +172,79 @@ export async function checkBroadcast(
       });
   }
   // each server's code, window and discount as the file would mint them (nothing is minted)
-  const codes = await suggestCodes(client, m, group.id, to.test);
+  const codes = withoutLeftOut(await suggestCodes(client, m, group.id, to.test), uncoded);
   problems.push(...codeLines(codes).problems);
   problems.push(
     ...[...fileLinkProblems(m, codes, themed)].map((message) => ({ message, severity: "error" })),
   );
-  const pings = plans.flatMap((d, i) =>
-    (d.pings ?? []).map((x) => ({ part: m.parts[i]?.id ?? String(i), ...x })),
+  const pings =
+    rows ??
+    plans.flatMap((d, i) =>
+      (d.pings ?? []).map((x) => ({ part: m.parts[i]?.id ?? String(i), ...x })),
+    );
+  const servers = plan.servers.map((s) => ({ ...s, picked: s.picked.filter((k) => !left.has(k)) }));
+  return { servers, pings, codes, problems, errors: problems.filter(isError) };
+}
+
+const NO_PINGS = {
+  rows: undefined as PartPings[] | undefined,
+  warns: [] as string[],
+  left: new Set<string>(),
+  uncoded: new Set<string>(),
+};
+
+/**
+ * Who each part pings and who is left out, by the SDK's own `resolvePings` (the server's rules):
+ * the pings and exclusions as WARN lines, and the partner keys the post does not reach or mint for.
+ */
+function pingsOf(
+  m: PreparedBroadcast["m"],
+  plan: Dry,
+  partners: (PingPartner & { key: string })[],
+  group: { id: string; name: string; allowPartnerPingEveryone?: boolean },
+  allowEveryone?: boolean,
+) {
+  const keys = new Set(plan.servers.flatMap((s) => s.picked));
+  const picked = partners.filter((p) => keys.has(p.key));
+  const settings = m.settings as { ping?: unknown; pingOverrides?: unknown; exclude?: unknown };
+  const mentions = picked.some(
+    (p) => p.roles?.some((r) => r.mention) || p.pingHere || p.pingEveryone,
   );
-  return { servers: plan.servers, pings, codes, problems, errors: problems.filter(isError) };
+  const asks =
+    settings.ping !== undefined ||
+    settings.pingOverrides !== undefined ||
+    settings.exclude !== undefined ||
+    m.parts.some((p) => p.look.ping !== undefined || p.look.pingOverrides !== undefined);
+  if (!asks && !mentions) return NO_PINGS;
+  const all = resolvePings(m, picked, new Date(), {
+    allowEveryone: allowEveryone !== false && group.allowPartnerPingEveryone !== false,
+    groups: [group.id, group.name],
+  });
+  const left = new Set<string>();
+  const uncoded = new Set<string>();
+  const warns = new Set<string>();
+  for (const x of all) {
+    const key = picked.find((p) => p.id === x.partnerId)?.key as string;
+    for (const b of x.blocked) warns.add(blockedText(x.partner, b));
+    for (const r of x.excluded)
+      warns.add(`EXCLUDE ${x.partner} from ${r.from} (${r.source ?? "file"}: ${ruleText(r)})`);
+    if (x.excluded.some((r) => r.from === "post" || r.from === "codes")) uncoded.add(key);
+  }
+  // a partner every part skips (from post) is not reached at all
+  for (const p of picked)
+    if (all.filter((x) => x.partnerId === p.id).every((x) => !x.sent)) left.add(p.key);
+  for (const k of left) uncoded.add(k);
+  return { rows: all.filter((x) => x.sent), warns: [...warns], left, uncoded };
+}
+
+/** Code suggestions without the partners left out of the post or of its codes. */
+function withoutLeftOut(list: Suggested[], left: Set<string>): Suggested[] {
+  if (!left.size) return list;
+  return list.flatMap((s) => {
+    if (!s.partnerKeys) return [s];
+    const keep = s.partnerKeys.filter((k) => !left.has(k));
+    return keep.length ? [{ ...s, partnerKeys: keep }] : [];
+  });
 }
 
 export type BroadcastPlan = {

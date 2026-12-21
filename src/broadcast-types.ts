@@ -1,5 +1,7 @@
 // The types of a broadcast file and of its discount codes: the one definition. The API, the
 // worker and the database tables import them from @indrava/sdk, the CLI and Crossly too.
+import type { ExcludeRule } from "./broadcast-pings.ts";
+
 export type Obj = Record<string, unknown>;
 
 /** A Discord embed as the API takes it; Discord's own fields, any others pass through. */
@@ -222,12 +224,18 @@ export type PingOverride = {
 export type FileSettings = {
   ping?: Ping;
   pingOverrides?: PingOverride[];
+  /** partners, servers, tags or groups left out, and of what (see `ExcludeRule`) */
+  exclude?: ExcludeRule[];
   /** the live values the post starts with */
   values?: Record<string, string | number>;
   [other: string]: unknown;
 };
 export type FilePart = FileMessage & {
   id?: string | number;
+  /** like the file's `exclude`; `from` defaults to this part (`part:<id>`) */
+  exclude?: ExcludeRule[];
+  /** this part's own `pingOverrides` */
+  pingOverrides?: PingOverride[];
   media?: string | string[];
   delay?: string | number;
   liveValues?: Obj;
@@ -267,6 +275,9 @@ export type BroadcastFile = {
   vars?: Record<string, string | number | boolean>;
   liveValues?: Obj;
   settings?: FileSettings;
+  /** left out of the whole post, a part, its pings, codes, edits or replies: `[{ partner: "<id>", from: "post" }]` */
+  exclude?: ExcludeRule[];
+  pingOverrides?: PingOverride[];
   parts: FilePart[];
   edits?: FileEdit[];
   replies?: FileReply[];

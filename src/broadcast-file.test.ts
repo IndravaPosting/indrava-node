@@ -99,6 +99,7 @@ test("a manifest becomes the post body: plain objects, its own vars filled, part
           audience: "test",
           partSettings: [
             {
+              id: "promo",
               layout: "card",
               embeds: [{ title: "Try test-9", image: { url: "https://api.test/media/p/1/a" } }],
               buttons: [
@@ -110,6 +111,7 @@ test("a manifest becomes the post body: plain objects, its own vars filled, part
               ],
             },
             {
+              id: "giveaway",
               embeds: [
                 {
                   title: "Giveaway",

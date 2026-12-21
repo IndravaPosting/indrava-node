@@ -160,7 +160,10 @@ export async function previewBroadcast(
           partnerId: partner.id,
           groupId: r.group.id,
           text: fillCode(p.text, suggested),
-          partSettings: fillCode({ ...r.m.settings, ...wirePart(p, r.files).own }, suggested),
+          partSettings: fillCode(
+            { ...r.m.settings, id: p.id, ...wirePart(p, r.files).own },
+            suggested,
+          ),
           files: media.map(({ name, mime }) => ({ name, mime })),
           values: r.m.values,
           partnerPings: pings,

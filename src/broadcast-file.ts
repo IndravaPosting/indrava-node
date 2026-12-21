@@ -1,6 +1,7 @@
 // A whole partner broadcast as one file (YAML or JSON): its parts, edits and replies in plain
 // objects. Pure: files are read through `read`, nothing here talks to the API.
 
+import { checkExclude, checkOverrides, checkPing } from "./broadcast-pings.ts";
 import type {
   Button,
   Edit,
@@ -45,10 +46,10 @@ const WORDS = ["text", "embed", "embeds", "buttons", ...LOOK];
  */
 export const FILE_KEYS = {
   manifest:
-    "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings themes theme".split(
+    "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings exclude pingOverrides themes theme".split(
       " ",
     ),
-  part: ["id", "media", "delay", "liveValues", "poll", ...WORDS],
+  part: ["id", "media", "delay", "liveValues", "poll", "exclude", "pingOverrides", ...WORDS],
   edit: ["id", "at", "part", "patch"],
   reply: ["id", "at", "part", "link", "mentions", "media", "partnerPings", ...WORDS],
   button: ["label", "url", "emoji", "disabled"],
@@ -300,6 +301,7 @@ export function loadBroadcastFile(
   const settings = Object.fromEntries(
     Object.entries(top).filter(([k]) => !(k in shared) && k !== "allowDuplicate"),
   );
+  const partExclude: unknown[] = [];
   const parts = list(m.parts, "parts").map((p, i) => {
     const own = object(p, `part ${i + 1}`);
     // a part's own blocks or embeds stand instead of all of the shared ones
@@ -320,11 +322,32 @@ export function loadBroadcastFile(
         throw new InputError(`liveValues: ${k} has two starting values`);
       values[k] = v;
     }
-    return words(o, id, `part ${id}`);
+    if (o.ping !== undefined) checkPing(o.ping, `part ${id}`);
+    const part = words(o, id, `part ${id}`);
+    if (o.pingOverrides !== undefined)
+      part.look.pingOverrides = checkOverrides(o.pingOverrides, `part ${id}`);
+    partExclude.push(o.exclude);
+    return part;
   });
   if (!parts.length) throw new InputError(`${file} has no parts`);
   const twice = parts.find((p, i) => parts.findIndex((x) => x.id === p.id) !== i);
   if (twice) throw new InputError(`Two parts are named ${twice.id}`);
+  // exclusions and ping overrides of the file, its settings and each part, as the post's settings take them
+  const partIds = parts.map((p) => p.id);
+  const exclude = [
+    ...checkExclude(m.exclude, "exclude", { partIds }),
+    ...checkExclude(settings.exclude, "settings", { partIds }),
+    ...partExclude.flatMap((x, i) =>
+      checkExclude(x, `part ${partIds[i]}`, { partIds, part: partIds[i] }),
+    ),
+  ];
+  const overrides = [
+    ...checkOverrides(m.pingOverrides, "file"),
+    ...checkOverrides(settings.pingOverrides, "settings"),
+  ];
+  if (exclude.length) settings.exclude = exclude;
+  else delete settings.exclude;
+  if (overrides.length) settings.pingOverrides = overrides;
   const indexOf = (v: unknown, where: string) => {
     if (v === undefined && parts.length === 1) return 0;
     const i = parts.findIndex((p) => p.id === String(v));
@@ -441,7 +464,7 @@ export function loadBroadcastFile(
               patchOf(object(p, `${where}: part ${id}`), `${where}: part ${id}`),
             ]),
           ),
-          ...(t.settings !== undefined && { settings: object(t.settings, `${where}: settings`) }),
+          ...(t.settings !== undefined && { settings: themeSettings(t.settings, where, partIds) }),
         },
       ];
     }),
@@ -461,6 +484,17 @@ export function loadBroadcastFile(
     ...(Object.keys(themes).length && { themes }),
     ...(m.theme !== undefined && { theme: String(m.theme) }),
   };
+}
+
+/** A theme's settings: `ping`, `pingOverrides` and `exclude` checked like the file's; they replace the file's. */
+function themeSettings(raw: unknown, where: string, partIds: string[]): Obj {
+  const s = { ...object(raw, `${where}: settings`) };
+  if (s.ping !== undefined) checkPing(s.ping, `${where}: settings`);
+  if (s.pingOverrides !== undefined)
+    s.pingOverrides = checkOverrides(s.pingOverrides, `${where}: settings`);
+  if (s.exclude !== undefined)
+    s.exclude = checkExclude(s.exclude, `${where}: settings`, { partIds });
+  return s;
 }
 
 /** Every message of the broadcast: its parts, the parts after each edit, and the replies. */

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- A partner role may ping `@everyone` or `@here`: `setRole(client, partner, "main", { mention: "everyone" })` (`PUT .../roles/{name}` with `{ mention }`), and `roles.csv` takes `everyone` / `here` as the id. `PartnerRole` has `mention`; `id` is optional.
+- Exclusions: a broadcast file takes `exclude: [{ partner | server | tag | group, from: "post" | "ping" | "codes" | "edits" | "replies" | "part:<id>" }]`, at file and part level (a part's own list means `part:<its id>` unless `from` is given); it is checked (one matcher, a valid `from`, a part that exists) and sent as the post's `settings.exclude` with source `file`. `file(...).exclude(...)` builds it. `pingOverrides` is accepted at file and part level too (part: `partSettings[i].pingOverrides`). A theme's `settings` may patch `ping`, `pingOverrides` and `exclude`.
+- New `resolvePings(file, partners, date, { allowEveryone, groups })`: who each part pings at each partner (role chains `giveaway|main`, mention roles, `@everyone` gating, `ping` / `pingOverrides`, exclusions) with the server's rules. `plan` uses it: PING lines name `everyone` / `here` / roles, a role that is @everyone where that is not allowed is a warning (`Kenji main is @everyone but @everyone is not allowed`) and pings nobody, each exclusion is a warning naming rule and source, and a partner left out of the post gets no code lines. Also exported: `checkExclude`, `checkOverrides`.
+- A role name may hold several Discord role ids (a server's pings are a set): `setRole(client, partner, "main", ["id1", "id2"])` (`PUT .../roles/{name}` takes `{ id }`, `{ ids: [...] }` or `{ mention }`, exactly one), `roles.csv` and the partner CSV's `role_<name>` take ids separated by space or semicolon, `PartnerRole.ids`. A ping of the name pings all of them. In a chain, `default` means the partner's default roles (all of them, mention defaults and its @here / @everyone flags included): `"ping": ["giveaway|default"]`. `resolvePings` and the plan's PING lines follow.
+- `{partner.roles}` renders `@everyone` / `@here` for a partner that pings them (a legacy `pingEveryone` flag or a default mention role), and the message pings them once; `preview` renders the same.
+
 ## 0.5.0
 
 - Themes: a broadcast file takes `themes` (named patches on the base, by part id) and `theme` (`auto`, `none` or a name). The theme is picked by the send day's season or holiday in the workspace zone and merged in; `plan` and `preview` take `at` and `theme` and name the theme, and a theme that names a part, embed, field or button the base lacks is a plan error. `send` hands the server the base with its `themes` and `theme` in the post's settings, so a scheduled send picks the theme when it goes out.

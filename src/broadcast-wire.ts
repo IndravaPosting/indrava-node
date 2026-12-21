@@ -42,7 +42,8 @@ export function postBody(
           ...(m.codes && { codes: { fileName: m.name, ...m.codes } }),
           ...settings,
           ...(Object.keys(m.values).length && { values: m.values }),
-          partSettings: sent.map((x) => x.own),
+          // the id lets the server match `part:<id>` exclusions; without it, it counts by position
+          partSettings: sent.map((x, i) => ({ id: parts[i]?.id, ...x.own })),
           ...(to.test && { audience: "test" }),
         },
       },

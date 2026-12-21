@@ -3,6 +3,7 @@
 
 import type { FILLED } from "./broadcast-file.ts";
 import type { BroadcastFileApi } from "./broadcast-inline.ts";
+import type { ExcludeRule } from "./broadcast-pings.ts";
 import type {
   BroadcastFile,
   FileCodes,
@@ -56,6 +57,8 @@ export type FileBuilder<V extends string> = {
     id: string,
     message: M & Check<M["text"], V>,
   ): FileBuilder<V>;
+  /** Leaves a partner, server, tag or group out: `.exclude({ partner: id, from: "post" })`; `from` is post, ping, codes, edits, replies or part:<id>. */
+  exclude(...rules: ExcludeRule[]): FileBuilder<V>;
   edit(id: string, edit: FileEdit): FileBuilder<V>;
   /** A seasonal variant: only what differs from the base. Named like a season or holiday, it goes out on those days. */
   theme(name: string, theme: FileTheme): FileBuilder<V>;
@@ -90,6 +93,10 @@ export function file<const V extends string = never>(options: Options<V>): FileB
       return self;
     },
     part: (id, message) => (out.parts.push({ ...message, id } as FilePart), self),
+    exclude: (...rules) => {
+      out.exclude = [...(out.exclude ?? []), ...rules];
+      return self;
+    },
     edit: (id, edit) => {
       out.edits ??= [];
       out.edits.push({ ...edit, id });

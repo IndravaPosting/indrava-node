@@ -7,7 +7,11 @@ import type { Client } from "./index.ts";
 type Api = Pick<Client, "request">;
 export type PartnerRole = {
   name: string;
-  id: string;
+  /** a Discord role id; a role that pings @everyone or @here has `mention` instead */
+  id?: string;
+  /** every id, when the name holds several */
+  ids?: string[];
+  mention?: "everyone" | "here";
   default?: boolean;
   label?: string;
   status?: string;
@@ -34,13 +38,26 @@ export function pickPartner(rows: PartnerRow[], ref: string): PartnerRow {
 
 const partners = (client: Api) => client.request<PartnerRow[]>("GET", "/broadcasts/partners");
 
+/** Role ids written together: separated by space, comma or semicolon. */
+const idList = (id: string) => id.split(/[\s,;]+/).filter(Boolean);
+
 export function checkRole(name: string, id?: string) {
   if (!NAME.test(name)) throw new InputError(`Role name "${name}": a-z, 0-9, _ and -, up to 32`);
-  if (id !== undefined && !ID.test(id)) throw new InputError(`Role id "${id}" is not a Discord id`);
+  for (const i of id === undefined ? [] : idList(id).length ? idList(id) : [id])
+    if (!ID.test(i)) throw new InputError(`Role id "${i}" is not a Discord id`);
 }
 
+const MENTION = /^@?(everyone|here)$/i;
+/** roles.csv's id column: a Discord id, or "everyone" / "here" for a role that pings those. */
+const roleBody = (id: string) => {
+  const m = MENTION.exec(id);
+  if (m) return { mention: (m[1] as string).toLowerCase() };
+  const ids = idList(id);
+  return ids.length > 1 ? { ids } : { id };
+};
+
 const line = (r: PartnerRole) =>
-  `${r.name}\t${r.id}\t${r.default === false ? "" : "default"}\t${r.label ?? ""}\t${r.status ?? ""}`;
+  `${r.name}\t${r.mention ? `@${r.mention}` : (r.ids ?? [r.id]).join(" ")}\t${r.default === false ? "" : "default"}\t${r.label ?? ""}\t${r.status ?? ""}`;
 
 export async function listRoles(client: Api, partner: string): Promise<RolesAnswer> {
   const p = pickPartner(await partners(client), partner);
@@ -54,21 +71,28 @@ export async function setRole(
   client: Api,
   partner: string,
   name: string,
-  id: string,
+  id: string | string[] | { mention: "everyone" | "here" },
   o: { default?: boolean; label?: string } = {},
 ): Promise<RolesAnswer> {
-  checkRole(name, id);
+  const mention = typeof id === "string" || Array.isArray(id) ? undefined : id.mention;
+  const ids = Array.isArray(id) ? id : typeof id === "string" ? [id] : [];
+  if (mention && mention !== "everyone" && mention !== "here")
+    throw new InputError(`mention is "everyone" or "here"`);
+  checkRole(name, ids.length ? ids.join(" ") : undefined);
   const p = pickPartner(await partners(client), partner);
   const r = await client.request<{ roles: PartnerRole[] }>(
     "PUT",
     `/broadcasts/partners/${q(p.id)}/roles/${q(name)}`,
     {
-      id,
+      ...(mention ? { mention } : roleBody(ids.join(" "))),
       ...(o.default !== undefined && { default: o.default }),
       ...(o.label && { label: o.label }),
     },
   );
-  return { data: r, lines: [`${p.name}: ${name} = ${id}`] };
+  return {
+    data: r,
+    lines: [`${p.name}: ${name} = ${mention ? `@${mention}` : idList(ids.join(" ")).join(" ")}`],
+  };
 }
 
 export async function removeRole(client: Api, partner: string, name: string): Promise<RolesAnswer> {
@@ -105,7 +129,7 @@ export function parseRolesCsv(text: string) {
       ];
       if (!partner) throw new InputError(`${at}: no partner`);
       try {
-        checkRole(name, id);
+        checkRole(name, MENTION.test(id) ? undefined : id);
       } catch (e) {
         throw new InputError(`${at}: ${(e as Error).message}`);
       }
@@ -128,7 +152,7 @@ export async function importRoles(client: Api, text: string): Promise<RolesAnswe
   const jobs = rows.map((r) => ({ ...r, p: pickPartner(all, r.partner) }));
   for (const j of jobs)
     await client.request("PUT", `/broadcasts/partners/${q(j.p.id)}/roles/${q(j.name)}`, {
-      id: j.id,
+      ...roleBody(j.id),
       ...(j.default !== undefined && { default: j.default }),
       ...(j.label && { label: j.label }),
     });

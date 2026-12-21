@@ -6,7 +6,13 @@ import type { Files } from "./broadcast-wire.ts";
 import { InputError } from "./errors.ts";
 import { resolveTheme, type ThemeCalendar, themeProblems } from "./themes.ts";
 
-export type Group = { id: string; name: string; channelId: string | null; test: boolean };
+export type Group = {
+  id: string;
+  name: string;
+  channelId: string | null;
+  test: boolean;
+  allowPartnerPingEveryone?: boolean;
+};
 
 /** A `FileHost` that can also check for and upload the files a broadcast names. */
 export type BroadcastHost = FileHost & {
