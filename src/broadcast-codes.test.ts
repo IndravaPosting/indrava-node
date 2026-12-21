@@ -50,5 +50,22 @@ test("a server sent in a late wave gets its code as of its release, the others a
     { sendAt: start, sendAtOf: { flipflip: release } },
   );
   expect(got.map((s) => s.code)).toEqual(["CHECKOUTSDEC22", "FLIPFLIPDEC26"]);
+  expect(codeLines(got).lines[1]).toContain("minted at release");
   expect(asked).toEqual([start, release]);
+});
+
+test("a hold named by the server's name or partner key finds its code row", async () => {
+  const release = new Date("2026-12-26T15:00:00Z");
+  const got = await codesAt(
+    async (at) =>
+      [
+        {
+          serverKey: "partner:flipflip",
+          partnerKeys: ["flipflip"],
+          code: at === release ? "FLIPFLIPDEC26" : "FLIPFLIPDEC22",
+        },
+      ] as never,
+    { sendAt: new Date("2026-12-22T23:00:00Z"), sendAtOf: { FlipFlip: release } },
+  );
+  expect(got[0]?.code).toBe("FLIPFLIPDEC26");
 });

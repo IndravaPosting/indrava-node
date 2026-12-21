@@ -29,6 +29,8 @@ export type Suggested = {
   variables?: Record<string, string>;
   /** the code source the file's name resolved to (the same on every row) */
   provider?: Provider;
+  /** a campaign's late wave: the code is made when the server is released, as of that time */
+  mintedAtRelease?: boolean;
 };
 
 /** What each server's code would be, for a send now (no provider is called). */
@@ -68,9 +70,21 @@ export async function codesAt(
   const later = new Map<number, Suggested[]>();
   for (const at of Object.values(when.sendAtOf ?? {}))
     if (!later.has(+at)) later.set(+at, await suggest(at));
+  // a hold names a server by its key or name; a code row by its server key, or `partner:<key>`
+  // with its partners' keys: any of them, in any case, is the same server
+  const names = (s: Suggested) =>
+    [s.serverKey, s.serverKey.replace(/^partner:/, ""), ...(s.partnerKeys ?? [])].map((k) =>
+      k.toLowerCase(),
+    );
+  const atOf = new Map(
+    Object.entries(when.sendAtOf ?? {}).map(([k, v]) => [k.toLowerCase(), v] as const),
+  );
   return first.map((s) => {
-    const at = when.sendAtOf?.[s.serverKey];
-    return (at && later.get(+at)?.find((x) => x.serverKey === s.serverKey)) || s;
+    const at = names(s)
+      .map((k) => atOf.get(k))
+      .find(Boolean);
+    const own = at && later.get(+at)?.find((x) => x.serverKey === s.serverKey);
+    return own ? { ...own, mintedAtRelease: true } : s;
   });
 }
 
@@ -119,6 +133,7 @@ export function codeLines(list: Suggested[]) {
         deal(s.discount),
         s.fallback ? "FALLBACK" : "",
         s.override ? `override ${s.override}` : "",
+        s.mintedAtRelease ? "minted at release" : "",
       ]
         .filter(Boolean)
         .join("\t"),

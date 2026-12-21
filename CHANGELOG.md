@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.4
+
+- `codesAt` matches a late-wave server by server key, `partner:` key, partner keys or name, in any case; such rows carry `mintedAtRelease` and `codeLines` prints "minted at release".
+
 ## 0.8.3
 
 - `codesAt(suggest, { sendAt, sendAtOf })`; `clockIn(iso, zone)`; `codeLines` prints windows in their zone's clock (UTC with "Z" when there is none).
