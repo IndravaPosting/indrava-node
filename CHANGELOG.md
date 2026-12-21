@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.7
+
+- `campaign.versions`, `campaign.restore`; the edit answer has `plan` on a dry run; `confirm.by` is `string[]`; hold `until` may be null; `refused` items carry `server`; `notify` is `string[]`.
+
 ## 0.8.6
 
 - `campaign.edit` (PATCH, `CampaignEdit` → `CampaignDiff`), `campaign.unhold`, `campaign.promote`; `campaign.export` is typed as `create`'s input; `campaign.move` takes `onlyStart`.

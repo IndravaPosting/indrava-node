@@ -87,7 +87,8 @@ export type CampaignEdit = CampaignWrite & {
     lead?: string;
     timeout?: string;
     onTimeout?: string;
-    by?: string;
+    /** who may answer: member ids or emails */
+    by?: string[];
   } | null;
   /** replaces every hold */
   holds?: CampaignEditHold[];
@@ -98,11 +99,13 @@ export type CampaignEdit = CampaignWrite & {
   serversRemove?: string[];
   file?: Obj;
   post?: Obj;
-  notify?: unknown;
+  /** "discord:<x>", "email:<x>", "webhook:<x>" or "push" */
+  notify?: string[];
 };
 export type CampaignEditHold = {
   server: string;
-  until?: string;
+  /** null: until released by hand */
+  until?: string | null;
   onRelease?: "send" | "skip" | "ask";
   reason?: string;
 };
@@ -110,9 +113,13 @@ export type CampaignDiff = {
   dryRun: boolean;
   version: number;
   diff: { field: string; server?: string; old: unknown; new: unknown }[];
-  refused?: { field: string; why: string }[];
+  refused?: { field: string; server?: string; why: string }[];
   campaign?: CampaignRow;
+  /** on a dry run: the plan after the change, as `create`'s dry-run answer */
+  plan?: Obj;
 };
+/** One saved state of a campaign: who changed which fields, and when. */
+export type CampaignVersion = { version: number; at: string; by?: string; fields: string[] };
 export type Subscribe = {
   /** a campaign id, or "all" */
   campaign: string;
@@ -168,6 +175,11 @@ export function campaignApi(get: () => Req) {
       o: CampaignWrite & { endsAt?: string; onlyStart?: boolean } = {},
     ) => post(id, "/move", { ...o, at: when }),
     edit: (id: string, input: CampaignEdit) => r<CampaignDiff>("PATCH", at(id), input),
+    /** Every saved version, oldest first. */
+    versions: (id: string) => r<CampaignVersion[]>("GET", at(id, "/versions")),
+    /** Back to the settings of an earlier version (a new version); what already went out stays. */
+    restore: (id: string, version: number, o: CampaignWrite = {}) =>
+      post(id, `/versions/${version}/restore`, o) as Promise<CampaignDiff>,
     unhold: (id: string, names: string[], o: CampaignWrite = {}) =>
       post(id, "/unhold", { ...o, servers: names }) as Promise<CampaignDiff>,
     /** A copy of a test campaign as a live one at `at`. */
