@@ -2,7 +2,13 @@
 import { type Caller, op } from "./broadcast-call.ts";
 import { codeLines, planJson, type Suggested, suggestCodes } from "./broadcast-codes.ts";
 import { broadcastMessages, emptyValues } from "./broadcast-file.ts";
-import { blockedText, type PingPartner, resolvePings, ruleText } from "./broadcast-pings.ts";
+import {
+  blockedText,
+  type PingPartner,
+  resolvePings,
+  roleProblemText,
+  ruleText,
+} from "./broadcast-pings.ts";
 import {
   type BroadcastHost,
   type PreparedBroadcast,
@@ -11,6 +17,7 @@ import {
 import type { Manifest, Part } from "./broadcast-types.ts";
 import { isCard, postBody } from "./broadcast-wire.ts";
 import { fillIn } from "./codes-live.ts";
+import { PINGS } from "./role-check.ts";
 import { themeFiles, themeProblems } from "./themes.ts";
 
 export type Problem = { message: string; severity?: string; code?: string; part?: number };
@@ -24,7 +31,7 @@ export type PartPings = {
   part: string;
   partnerId: string;
   partner: string;
-  roles: { name: string; id: string; status: string }[];
+  roles: { name: string; id: string; status: string; discordName?: string }[];
   here: boolean;
   everyone: boolean;
 };
@@ -145,7 +152,13 @@ export async function checkBroadcast(
       .filter((e) => isCard(m.parts[e.part] as Part) && !isCard(e.change))
       .map((e) => ({ message: `edit ${e.id}: ${NO_WAY_BACK}`, severity: "error" })),
   );
-  problems.push(...warns.map((message) => ({ message, severity: "warn" })));
+  problems.push(
+    ...warns.map((message) => ({
+      message,
+      severity: "warn",
+      ...(message.startsWith("ROLE ") && { code: "role_problem" }),
+    })),
+  );
   const picked = new Set(plan.servers.flatMap((s) => s.picked).filter((k) => !left.has(k)));
   if (!picked.size)
     problems.push({
@@ -208,7 +221,11 @@ function pingsOf(
   const picked = partners.filter((p) => keys.has(p.key));
   const settings = m.settings as { ping?: unknown; pingOverrides?: unknown; exclude?: unknown };
   const mentions = picked.some(
-    (p) => p.roles?.some((r) => r.mention) || p.pingHere || p.pingEveryone,
+    (p) =>
+      p.roles?.some((r) => r.mention) ||
+      p.pingHere ||
+      p.pingEveryone ||
+      Object.keys(p.roleCheck ?? {}).length > 0,
   );
   const asks =
     settings.ping !== undefined ||
@@ -226,6 +243,8 @@ function pingsOf(
   for (const x of all) {
     const key = picked.find((p) => p.id === x.partnerId)?.key as string;
     for (const b of x.blocked) warns.add(blockedText(x.partner, b));
+    for (const r of x.roles)
+      if (!PINGS.includes(r.status)) warns.add(roleProblemText(x.partner, r));
     for (const r of x.excluded)
       warns.add(`EXCLUDE ${x.partner} from ${r.from} (${r.source ?? "file"}: ${ruleText(r)})`);
     if (x.excluded.some((r) => r.from === "post" || r.from === "codes")) uncoded.add(key);

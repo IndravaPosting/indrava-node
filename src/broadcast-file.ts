@@ -13,6 +13,7 @@ import type {
   Reply,
   ThemePatch,
 } from "./broadcast-types.ts";
+import { checkCampaign, RELATIVE_AT } from "./campaign-block.ts";
 import { seconds } from "./duration.ts";
 import { InputError } from "./errors.ts";
 
@@ -46,7 +47,7 @@ const WORDS = ["text", "embed", "embeds", "buttons", ...LOOK];
  */
 export const FILE_KEYS = {
   manifest:
-    "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings exclude pingOverrides themes theme".split(
+    "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings exclude pingOverrides themes theme campaign".split(
       " ",
     ),
   part: ["id", "media", "delay", "liveValues", "poll", "exclude", "pingOverrides", ...WORDS],
@@ -329,6 +330,7 @@ export function loadBroadcastFile(
     partExclude.push(o.exclude);
     return part;
   });
+  checkCampaign(m.campaign);
   if (!parts.length) throw new InputError(`${file} has no parts`);
   const twice = parts.find((p, i) => parts.findIndex((x) => x.id === p.id) !== i);
   if (twice) throw new InputError(`Two parts are named ${twice.id}`);
@@ -359,6 +361,8 @@ export function loadBroadcastFile(
   };
   const time = (v: unknown, where: string) => {
     if (v === undefined) return {};
+    // "+7d" and "end+30m" are the server's to resolve, at each server's send
+    if (typeof v === "string" && RELATIVE_AT.test(v.trim())) return { at: v.trim() };
     const at = timeOf(v);
     if (!at)
       throw new InputError(

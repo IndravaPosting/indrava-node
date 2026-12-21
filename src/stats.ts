@@ -9,6 +9,9 @@ export type PartStats = {
   clicks: number;
   /** the roles (and here / everyone) the message pinged */
   pinged: string[];
+  pingedActual?: { roles: string[]; everyone: boolean };
+  /** saved role ids Discord did not resolve */
+  pingMismatch?: string[];
   jumpUrl: string | null;
 };
 export type PartnerStats = {
@@ -61,6 +64,8 @@ export async function postStats(client: Api, postId: string): Promise<PostStats>
       status: s.status,
       clicks: s.clicks,
       pinged: s.pinged,
+      ...(s.pingedActual && { pingedActual: s.pingedActual }),
+      ...(s.pingMismatch && { pingMismatch: s.pingMismatch }),
       jumpUrl: s.jumpUrl,
     });
     row.clicks += s.clicks;

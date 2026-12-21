@@ -58,11 +58,10 @@ export type {
   WatchTarget,
 } from "./watch.ts";
 export { finalSummary, timedOut, watchPost } from "./watch.ts";
-export type { When } from "./when.ts";
-export { hasOffset, resolveAt, showAt } from "./when.ts";
+export { hasOffset, resolveAt, showAt, type When } from "./when.ts";
 
 /** Sent as `User-Agent` (a browser ignores it): `indrava-sdk-js/<version>`, then `userAgent`. Kept equal to package.json by a test. */
-export const VERSION = "0.6.0";
+export const VERSION = "0.8.0";
 
 /** The statuses a post leaves only when a person acts. */
 const SETTLED = ["published", "failed", "partial"];
@@ -535,6 +534,7 @@ export {
   uncarded,
   wirePart,
 } from "./broadcast-wire.ts";
+export * from "./campaigns.ts";
 export {
   type ConnectOptions,
   type ConnectPlan,

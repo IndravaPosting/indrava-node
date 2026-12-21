@@ -1,7 +1,10 @@
 // Who a broadcast pings and who it leaves out, as the server decides it: `resolvePings` is the
 // same answer for a plan, a preview and a send. Pure; the server's own copy is
 // packages/providers/src/partner-roles.ts and broadcast-exclude.ts (keep the three equal).
+import { checkUntil, ON_RELEASE } from "./campaign-block.ts";
 import { InputError } from "./errors.ts";
+
+export * from "./role-check.ts";
 
 export type Mention = "everyone" | "here";
 export type ExcludeRule = {
@@ -12,6 +15,10 @@ export type ExcludeRule = {
   /** "post" | "ping" | "codes" | "edits" | "replies" | "part:<id>" */
   from: string;
   source?: "file" | "post" | "series" | "run" | "template" | "partner";
+  /** a hold: the rule ends then (a time or words like "dec 26 10am") */
+  until?: string;
+  onRelease?: "send" | "skip" | "ask";
+  reason?: string;
 };
 type Obj = Record<string, unknown>;
 const MATCH = ["partner", "server", "tag", "group"] as const;
@@ -62,10 +69,12 @@ export function checkExclude(
     if (!e || typeof e !== "object" || Array.isArray(e))
       throw new InputError(`${at} must be an object`);
     const x = e as Obj;
-    const odd = Object.keys(x).filter((k) => ![...MATCH, "from"].includes(k));
+    const odd = Object.keys(x).filter(
+      (k) => ![...MATCH, "from", "until", "onRelease", "reason"].includes(k),
+    );
     if (odd.length)
       throw new InputError(
-        `${at}: unknown ${odd.join(", ")} (it takes partner, server, tag or group, and from)`,
+        `${at}: unknown ${odd.join(", ")} (it takes partner, server, tag or group, and from, until, onRelease, reason)`,
       );
     const named = MATCH.filter((k) => x[k] !== undefined);
     if (named.length !== 1 || typeof x[named[0] as string] !== "string" || !x[named[0] as string])
@@ -80,10 +89,16 @@ export function checkExclude(
       );
     if (part !== undefined && !o.partIds.includes(part))
       throw new InputError(`${at}: from "${from}" names no part (parts: ${o.partIds.join(", ")})`);
+    if (x.until !== undefined) checkUntil(x.until, at);
+    if (x.onRelease !== undefined && !ON_RELEASE.includes(String(x.onRelease)))
+      throw new InputError(`${at}: onRelease is send, skip or ask`);
     return {
       [named[0] as string]: x[named[0] as string],
       from,
       source: o.source ?? "file",
+      ...(x.until !== undefined && { until: String(x.until) }),
+      ...(x.onRelease !== undefined && { onRelease: x.onRelease }),
+      ...(x.reason !== undefined && { reason: String(x.reason) }),
     } as ExcludeRule;
   });
 }
@@ -114,6 +129,11 @@ export type PingPartner = {
   roleIds?: string[];
   pingHere?: boolean;
   pingEveryone?: boolean;
+  /** the last check of each Discord role id (GET partners) */
+  roleCheck?: Record<
+    string,
+    { status: string; name?: string; color?: number | string; checkedAt?: string; via?: string }
+  >;
 };
 /** What a file gives: a parsed Manifest, or a BroadcastFile (a part's `ping` may stand on it or in `look`). */
 export type PingFile = {
@@ -129,7 +149,7 @@ export type PartPing = {
   partner: string;
   /** false: the partner gets nothing of this part (left out of the post or of this part) */
   sent: boolean;
-  roles: { name: string; id: string; status: string }[];
+  roles: { name: string; id: string; status: string; discordName?: string }[];
   here: boolean;
   everyone: boolean;
   /** entries the partner has no role for: it pings nobody for them */
@@ -235,7 +255,12 @@ export function resolvePings(
         } else
           for (const id of r.ids?.length ? r.ids : r.id ? [r.id] : [])
             if (!res.roles.some((x) => x.id === id))
-              res.roles.push({ name: r.name, id, status: r.status ?? "ok" });
+              res.roles.push({
+                name: r.name,
+                id,
+                status: p.roleCheck?.[id]?.status ?? r.status ?? "ok",
+                ...(p.roleCheck?.[id]?.name && { discordName: p.roleCheck[id].name }),
+              });
       };
       // "default": the default roles, and the partner's @here / @everyone flags
       const defaults = (): PingRole[] => [
@@ -276,3 +301,16 @@ export function resolvePings(
 /** The plan's WARN text for a role that is @everyone / @here where that is not allowed. */
 export const blockedText = (partner: string, b: { role: string; mention: Mention }) =>
   `${partner} ${b.role} is @${b.mention} but @${b.mention} is not allowed`;
+
+const WHY: Record<string, string> = {
+  not_in_server: "is not a role of that server",
+  deleted: "was deleted in Discord",
+  not_mentionable: "exists but cannot be pinged by a webhook",
+  unknown: "could not be checked",
+};
+/** The plan's WARN text for a role that cannot ping; starts with ROLE (the plan marks it `role_problem`). */
+export const roleProblemText = (
+  partner: string,
+  r: { name: string; id: string; status: string; discordName?: string },
+) =>
+  `ROLE ${partner} ${r.name} ${r.id}${r.discordName ? ` (@${r.discordName})` : ""} ${WHY[r.status] ?? r.status}`;

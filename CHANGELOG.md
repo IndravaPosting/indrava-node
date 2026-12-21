@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0
+
+- Campaigns: `client.campaign.create / update / list / status / timeline / logs / diff / export / move / pause / resume / cancel / undoEdit / hold / release / add / remove / confirm / reject / snooze` (singular; `client.campaigns` is unchanged; REST `/campaigns...`; every write takes `dryRun`), `client.servers.hold / holds / find`, `client.calendar.list`, `client.notifications.subscribe / subscriptions / unsubscribe` beside the existing `notifications.*` operations.
+- `parseWhen(text, { tz, now })`: "tomorrow 6pm", "dec 22 6pm", "next monday 9am", "+2d", "+30m", `2026-12-22 18:00` or an ISO time, as a Date (DST like `resolveAt`).
+- A broadcast file takes a `campaign` block (`name, at, endsAt, tz, hold, confirm, notify, spread, timeline, themeAt, onProblem, onBlocked, onNewPartner, freezeMinutes`), checked offline (`checkCampaign`); `file(...).campaign({...})`. An edit's or reply's `at` also takes `+7d` (after that server's own send) and `end` / `end+30m` (the campaign's end). An `exclude` entry takes `until`, `onRelease` (send, skip, ask) and `reason`.
+
+## 0.7.0
+
+- New `verifyRoles(client, partnerIds, { probe })`: asks the server (`POST /broadcasts/partners/check` with `roles: true`) whether each named role is real in the partner's server and pingable; each row has `roles: [{ name, id, status, discordName, color, why, via }]` (status: ok, not_in_server, deleted, not_mentionable, everyone, here, unknown).
+- `resolvePings` reads each partner's `roleCheck` and adds `status` and `discordName` to each role. `plan` prints `PING giveaway Cyclone main=@Members 1317313732442980353 ok`; a role that is not ok / everyone / here is a WARN (`ROLE <partner> <role> <id> <why>`, code `role_problem`). `strictRoles(plan)` turns those into errors.
+- `sends` and `postStats` carry `pingedActual` (`{ roles, everyone }`, what Discord resolved) and `pingMismatch` (saved role ids it did not resolve).
+
 ## 0.6.0
 
 - A partner role may ping `@everyone` or `@here`: `setRole(client, partner, "main", { mention: "everyone" })` (`PUT .../roles/{name}` with `{ mention }`), and `roles.csv` takes `everyone` / `here` as the id. `PartnerRole` has `mention`; `id` is optional.

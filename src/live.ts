@@ -88,6 +88,10 @@ export type SentRow = {
   clicks: number;
   /** roles (and here / everyone) this message pinged */
   pinged: string[];
+  /** what Discord resolved of the mentions (absent before a send records it) */
+  pingedActual?: { roles: string[]; everyone: boolean };
+  /** role ids saved but not resolved by Discord */
+  pingMismatch?: string[];
 };
 
 /** What each partner got of each part: its link to the message, its clicks and who it pinged. */
@@ -103,5 +107,7 @@ export async function sends(client: Api, postId: string): Promise<SentRow[]> {
     jumpUrl: s.jumpUrl,
     clicks: s.clicks,
     pinged: s.pinged,
+    ...((s as Partial<SentRow>).pingedActual && { pingedActual: (s as SentRow).pingedActual }),
+    ...((s as SentRow).pingMismatch?.length && { pingMismatch: (s as SentRow).pingMismatch }),
   }));
 }

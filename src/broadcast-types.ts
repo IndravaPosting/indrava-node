@@ -1,6 +1,8 @@
 // The types of a broadcast file and of its discount codes: the one definition. The API, the
 // worker and the database tables import them from @indrava/sdk, the CLI and Crossly too.
+
 import type { ExcludeRule } from "./broadcast-pings.ts";
+import type { CampaignBlock } from "./campaign-block.ts";
 
 export type Obj = Record<string, unknown>;
 
@@ -285,4 +287,6 @@ export type BroadcastFile = {
   themes?: Record<string, FileTheme>;
   /** "auto" (the default when there are themes): the theme named like the send day's season or holiday; "none"; or a name */
   theme?: "auto" | "none" | (string & {});
+  /** when, to whom and under what rules this file goes out as a campaign (`indrava campaign create -f`) */
+  campaign?: CampaignBlock;
 };
