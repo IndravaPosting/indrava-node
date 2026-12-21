@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- `VERSION` (and the User-Agent) said 0.3.0 in 0.3.1; it now matches the package, and a test keeps them in step.
+
 ## 0.3.1
 
 - Operations: `OPERATIONS` carries each operation's `scope`, `paged` (`cursor` or `offset`) and
