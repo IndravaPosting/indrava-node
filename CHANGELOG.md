@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.8
+
+- Campaign event payloads carry `postId` (`campaign.code_problem`: the post whose code it is).
+
 ## 0.8.7
 
 - `campaign.versions`, `campaign.restore`; the edit answer has `plan` on a dry run; `confirm.by` is `string[]`; hold `until` may be null; `refused` items carry `server`; `notify` is `string[]`.
