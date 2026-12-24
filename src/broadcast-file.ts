@@ -47,7 +47,7 @@ const WORDS = ["text", "embed", "embeds", "buttons", ...LOOK];
  */
 export const FILE_KEYS = {
   manifest:
-    "name group testGroup client allowDuplicate codes parts edits replies vars liveValues settings exclude pingOverrides themes theme campaign".split(
+    "name group testGroup client allowDuplicate codes parts edits replies ends vars liveValues settings exclude pingOverrides themes theme campaign".split(
       " ",
     ),
   part: ["id", "media", "delay", "liveValues", "poll", "exclude", "pingOverrides", ...WORDS],
@@ -86,6 +86,8 @@ export const FILLED = [
 ] as const;
 const SERVER = new RegExp(`^(${FILLED.join("|")})([.:]|$)`);
 export const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+/** The name of an edit or a reply: what `broadcast apply` finds its scheduled copy by. */
+export const NAME = /^[a-z0-9_-]{1,40}$/;
 
 function only(o: Obj, keys: string[], where: string): void {
   const odd = Object.keys(o).filter((k) => !keys.includes(k));
@@ -212,7 +214,11 @@ export function loadBroadcastFile(
   };
   const raw = object(data(path), file);
   only(raw, KEYS.manifest, file);
-  const vars = { ...(raw.vars === undefined ? {} : object(raw.vars, "vars")), ...given };
+  const own = raw.vars === undefined ? {} : object(raw.vars, "vars");
+  if (raw.ends !== undefined && own.ends !== undefined)
+    throw new InputError("ends is given twice: at the top of the file and in vars");
+  // `ends:` is also the variable {ends}; --var ends=... moves both
+  const vars = { ...(raw.ends !== undefined && { ends: raw.ends }), ...own, ...given };
   const taken = Object.keys(vars).filter((k) => SERVER.test(k));
   if (taken.length)
     throw new InputError(`vars: ${taken.join(", ")} is filled in by Indrava; pick another name`);
@@ -370,7 +376,23 @@ export function loadBroadcastFile(
       );
     return { at: at.toISOString() };
   };
-  const edits = list(m.edits, "edits").map((e, i): Edit => {
+  // a list, or a map whose keys are the entries' names
+  const entries = (v: unknown, many: string, what: string): unknown[] =>
+    isObj(v)
+      ? Object.entries(v).map(([id, x]) => {
+          if (!NAME.test(id))
+            throw new InputError(`${what} "${id}": a name is 1 to 40 of a-z, 0-9, - and _`);
+          return { ...object(x, `${what} ${id}`), id };
+        })
+      : list(v, many);
+  const unique = (found: { id: string }[], many: string) => {
+    const twice = found.find((x, i) => found.findIndex((y) => y.id === x.id) !== i);
+    if (twice) throw new InputError(`Two ${many} are named ${twice.id}`);
+  };
+  const ends = raw.ends === undefined ? undefined : timeOf(vars.ends);
+  if (raw.ends !== undefined && !ends)
+    throw new InputError(`ends "${String(vars.ends)}" is no time with an offset, e.g. ${EXAMPLE}`);
+  const edits = entries(m.edits, "edits", "edit").map((e, i): Edit => {
     const o = object(e, `edit ${i + 1}`);
     const id = String(o.id ?? i + 1);
     const where = `edit ${id}`;
@@ -386,7 +408,7 @@ export function loadBroadcastFile(
     }
     return { id, part, change: words(patch, base.id, where, base), ...time(o.at, where) };
   });
-  const replies = list(m.replies, "replies").map((r, i): Reply => {
+  const replies = entries(m.replies, "replies", "reply").map((r, i): Reply => {
     const o = object(r, `reply ${i + 1}`);
     const id = String(o.id ?? i + 1);
     const where = `reply ${id}`;
@@ -409,6 +431,8 @@ export function loadBroadcastFile(
       ...time(o.at, where),
     };
   });
+  unique(edits, "edits");
+  unique(replies, "replies");
   // a theme is a patch on a part: only the keys it names are kept, the base is merged in at send
   const patchOf = (o: Obj, where: string): PartPatch => {
     only(o, THEME_PART, where);
@@ -481,6 +505,7 @@ export function loadBroadcastFile(
     parts,
     edits,
     replies,
+    ...(ends && { ends: ends.toISOString() }),
     values,
     settings,
     ...(m.codes !== undefined && { codes: object(m.codes, "codes") as FileCodes }),

@@ -132,7 +132,14 @@ export type PingPartner = {
   /** the last check of each Discord role id (GET partners) */
   roleCheck?: Record<
     string,
-    { status: string; name?: string; color?: number | string; checkedAt?: string; via?: string }
+    {
+      status: string;
+      why?: string;
+      name?: string;
+      color?: number | string;
+      checkedAt?: string;
+      via?: string;
+    }
   >;
 };
 /** What a file gives: a parsed Manifest, or a BroadcastFile (a part's `ping` may stand on it or in `look`). */

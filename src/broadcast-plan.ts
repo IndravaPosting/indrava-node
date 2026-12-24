@@ -41,8 +41,14 @@ type Dry = {
   pings?: Omit<PartPings, "part">[];
   warnings?: string[];
 };
+/** Whose pings the last partner check confirmed, and whose role it could not check (and why). */
+export type PingCheck = {
+  verified: { partnerId: string; name: string }[];
+  unverified: { partnerId: string; name: string; roles: string[]; why: string }[];
+};
 export type BroadcastCheck = {
   servers: Server[];
+  pingCheck?: PingCheck;
   /** per part and partner, when the file sets `ping` or `pingOverrides` */
   pings: PartPings[];
   codes: Suggested[];
@@ -202,7 +208,62 @@ export async function checkBroadcast(
       (d.pings ?? []).map((x) => ({ part: m.parts[i]?.id ?? String(i), ...x })),
     );
   const servers = plan.servers.map((s) => ({ ...s, picked: s.picked.filter((k) => !left.has(k)) }));
-  return { servers, pings, codes, problems, errors: problems.filter(isError) };
+  // without them every webhook posts under its own default name and picture: said, never a stop
+  const lacks = [group.username === null && "username", group.avatarUrl === null && "avatar"];
+  if (lacks.some(Boolean))
+    problems.push({
+      message: `${group.name} has no ${lacks.filter(Boolean).join(" and no ")}: each webhook posts under its own default`,
+      severity: "warn",
+      code: "group_no_identity",
+    });
+  return {
+    servers,
+    pings,
+    pingCheck: pingCheckOf(pings, partners),
+    codes,
+    problems,
+    errors: problems.filter(isError),
+  };
+}
+
+/**
+ * Per partner the file pings: verified when the last partner check confirmed every pinged role;
+ * unverified when a role was never checked or its check could not tell. A role the check found
+ * broken is neither (it has its own ROLE warning).
+ */
+export function pingCheckOf(pings: PartPings[], partners: PingPartner[] = []): PingCheck {
+  const out: PingCheck = { verified: [], unverified: [] };
+  for (const id of new Set(pings.map((x) => x.partnerId))) {
+    const mine = pings.filter((x) => x.partnerId === id);
+    const name = mine[0]?.partner ?? id;
+    const known = partners.find((p) => p.id === id)?.roleCheck ?? {};
+    const roles = mine.flatMap((x) => x.roles);
+    const open = roles.filter((r) => !known[r.id] || known[r.id]?.status === "unknown");
+    if (open.length)
+      out.unverified.push({
+        partnerId: id,
+        name,
+        roles: [...new Set(open.map((r) => r.name))],
+        why: open.map((r) => known[r.id]?.why).find(Boolean) ?? "never checked",
+      });
+    // a partner that pings nobody has nothing to verify
+    else if (
+      roles.every((r) => PINGS.includes(known[r.id]?.status as string)) &&
+      mine.some((x) => x.roles.length || x.here || x.everyone)
+    )
+      out.verified.push({ partnerId: id, name });
+  }
+  return out;
+}
+
+/** `PINGS verified 12 partners, could not verify 2: A, B (why)`; nothing when nobody is pinged. */
+export function pingCheckLine(c: PingCheck | undefined): string[] {
+  const [v, u] = [c?.verified.length ?? 0, c?.unverified ?? []];
+  if (!v && !u.length) return [];
+  const why = [...new Set(u.map((x) => x.why))].join("; ");
+  return [
+    `PINGS verified ${v} partner${v === 1 ? "" : "s"}${u.length ? `, could not verify ${u.length}: ${u.map((x) => x.name).join(", ")} (${why})` : ""}`,
+  ];
 }
 
 const NO_PINGS = {

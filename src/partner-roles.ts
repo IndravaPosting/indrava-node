@@ -3,6 +3,7 @@
 import { InputError } from "./errors.ts";
 import { parseCsv } from "./import.ts";
 import type { Client } from "./index.ts";
+import { byShortId } from "./short-id.ts";
 
 type Api = Pick<Client, "request">;
 export type PartnerRole = {
@@ -26,7 +27,8 @@ const q = encodeURIComponent;
 /** The partner a word names: its id, key or exact name (several of one name is ambiguous). */
 export function pickPartner(rows: PartnerRow[], ref: string): PartnerRow {
   const same = (a?: string) => !!a && a.toLowerCase() === ref.toLowerCase();
-  const found = rows.filter((r) => r.id === ref || same(r.key));
+  const whole = rows.filter((r) => r.id === ref || same(r.key));
+  const found = whole.length ? whole : byShortId(rows, ref, "partner");
   const list = found.length ? found : rows.filter((r) => same(r.name));
   if (list.length === 1) return list[0] as PartnerRow;
   throw new InputError(

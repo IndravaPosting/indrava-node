@@ -160,6 +160,7 @@ export type PartPatch = {
 };
 /** A theme as loaded: patches by part id, and settings merged over the file's. */
 export type ThemePatch = { parts?: Record<string, PartPatch>; settings?: Obj };
+/** `id` is the entry's name (the key of a named map): `broadcast apply` finds its scheduled copy by it. */
 export type Edit = { id: string; at?: string; part: number; change: Part };
 export type Reply = { id: string; at?: string; part: number; message: Part; settings: Obj };
 export type Manifest = {
@@ -170,6 +171,8 @@ export type Manifest = {
   parts: Part[];
   edits: Edit[];
   replies: Reply[];
+  /** the file's `ends`: what "end" and "end+30m" count from for a post that is no campaign's */
+  ends?: string;
   values: Obj;
   settings: Obj;
   /** the discount codes each server gets: the target's settings.codes */
@@ -281,8 +284,12 @@ export type BroadcastFile = {
   exclude?: ExcludeRule[];
   pingOverrides?: PingOverride[];
   parts: FilePart[];
+  /** a YAML file may also write a map by name, `edits: { ended: { at, patch } }`: the key is the `id` */
   edits?: FileEdit[];
+  /** like `edits`: a list, or in YAML a map by name */
   replies?: FileReply[];
+  /** when the offer ends (a time with its offset): `{ends}` in the file, and what `at: end` or `end+30m` counts from */
+  ends?: string;
   /** variants by name, each a patch on the base */
   themes?: Record<string, FileTheme>;
   /** "auto" (the default when there are themes): the theme named like the send day's season or holiday; "none"; or a name */

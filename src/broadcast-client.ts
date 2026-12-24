@@ -6,6 +6,7 @@ import {
   editBroadcast,
   exportSentBroadcast,
   replyBroadcast,
+  resendBroadcast,
   unsendBroadcast,
 } from "./broadcast-live.ts";
 import { planBroadcast } from "./broadcast-plan.ts";
@@ -32,6 +33,8 @@ export function broadcastFile(client: Caller, host: BroadcastHost) {
     reply: (...a: Tail<typeof replyBroadcast>) => replyBroadcast(client, host, ...a),
     unsend: (postId: string, options?: Parameters<typeof unsendBroadcast>[2]) =>
       unsendBroadcast(client, postId, options),
+    resend: (postId: string, options: Parameters<typeof resendBroadcast>[2]) =>
+      resendBroadcast(client, postId, options),
     export: (postId: string) => exportSentBroadcast(client, host, postId),
     validate: validateBroadcastFile,
   };

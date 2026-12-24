@@ -3,6 +3,7 @@
 // `data` and the `lines` the CLI prints; `code` is the exit code a script should use (1 = refused).
 import { InputError } from "./errors.ts";
 import type { Api } from "./operations.ts";
+import { byShortId } from "./short-id.ts";
 
 export type CodesAnswer = { data: unknown; lines: string[]; code?: number };
 type Group = { id: string; name: string };
@@ -36,7 +37,8 @@ export async function postCodesTable(client: Api, postId: string): Promise<Codes
 /** The one group an id or a name (any case) points at; throws an InputError listing the names otherwise. */
 export async function groupNamed(client: Api, name: string): Promise<Group> {
   const groups = await client.broadcasts.groups.list();
-  const found = groups.filter((g) => g.id === name || g.name.toLowerCase() === name.toLowerCase());
+  const exact = groups.filter((g) => g.id === name || g.name.toLowerCase() === name.toLowerCase());
+  const found = exact.length ? exact : byShortId(groups, name, "group");
   if (found.length !== 1)
     throw new InputError(
       found.length
@@ -160,7 +162,8 @@ export type ServerCodesOptions = {
 export async function setServerCodes(client: Api, o: ServerCodesOptions): Promise<CodesAnswer> {
   const groups = o.group ? await client.broadcasts.groups.list() : [];
   const g = o.group
-    ? groups.find((x) => x.id === o.group || x.name.toLowerCase() === o.group?.toLowerCase())
+    ? (groups.find((x) => x.id === o.group || x.name.toLowerCase() === o.group?.toLowerCase()) ??
+      byShortId(groups, o.group, "group")[0])
     : undefined;
   if (o.group && !g) throw new InputError(`No group named ${o.group}`);
   const sets = Object.entries(o.set ?? {});

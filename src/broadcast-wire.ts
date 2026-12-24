@@ -82,8 +82,17 @@ export type Sent = {
   /** the theme the post went out in (also settings.themeUsed of a target) */
   theme?: string | null;
   createdAt?: string;
+  status?: string;
+  scheduledAt?: string | null;
+  /** "broadcast_run": a campaign made the post */
+  source?: string | null;
   parts: { text: string; mediaIds?: string[]; delaySeconds?: number }[];
-  targets: { channelId: string; parts?: Sent["parts"] | null; settings?: Obj }[];
+  targets: {
+    channelId: string;
+    parts?: Sent["parts"] | null;
+    settings?: Obj;
+    publishedAt?: string | null;
+  }[];
 };
 
 const embedsFrom = (v: unknown): Obj[] => {
@@ -97,9 +106,10 @@ const buttonsFrom = (v: unknown): Button[] =>
         .split("\n")
         .filter((l) => l.trim())
         .map((line) => {
-          // the address stands after the last bar: a label may hold one ({emoji:x|fallback})
+          // the address stands after the last bar outside braces: a label may hold one
+          // ({emoji:x|fallback}) and so may the address ({code.url|https://…})
           const [, label = "", url = "", off] =
-            /^(.*)\|\s*(\S*?)\s*(\|\s*disabled\s*)?$/i.exec(line) ?? [];
+            /^(.*?)\|\s*((?:\{[^{}]*\}|[^\s|])*)\s*(\|\s*disabled\s*)?$/i.exec(line) ?? [];
           return { label: label.trim(), url, ...(off && { disabled: true }) };
         });
 
@@ -173,6 +183,15 @@ export const isCard = (p: Part) => p.look.layout === "card" || p.look.blocks !==
 export const uncarded = (m: Manifest, post: Sent): string[] => {
   const sent = partsOfPost(post);
   return m.parts.filter((p, i) => sent[i] && isCard(sent[i]) && !isCard(p)).map((p) => p.id);
+};
+
+/** Whether Discord cannot make `was` into `now` in place: the message would be deleted and sent again. */
+export const replaces = (was: Part, now: Part) =>
+  isCard(was) !== isCard(now) && (isCard(was) || was.media.length + now.media.length > 0);
+/** Parts whose change the API makes by deleting the message and sending it again: a card going back to classic, a classic message with files becoming a card. */
+export const replaced = (m: Manifest, post: Sent): string[] => {
+  const sent = partsOfPost(post);
+  return m.parts.filter((p, i) => sent[i] && replaces(sent[i], p)).map((p) => p.id);
 };
 
 /** The edit-all body of one changed part. */

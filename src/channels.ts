@@ -38,6 +38,15 @@ export function matchChannels(spec: string, channels: Channel[], sets: ChannelSe
   if (spec === "all+broadcast") return channels.map((c) => c.id);
   const byId = channels.find((c) => c.id === spec);
   if (byId) return [byId.id];
+  // the short id tables print: 8 or more characters of one channel's id, never the first of several
+  const short = /^[0-9a-f-]{8,}$/i.test(spec)
+    ? channels.filter((c) => c.id.startsWith(spec.toLowerCase()))
+    : [];
+  if (short.length === 1) return [(short[0] as Channel).id];
+  if (short.length > 1)
+    throw new InputError(
+      `"${spec}" starts ${short.length} channel ids; give more of the id:\n${short.map(label).join("\n")}`,
+    );
   const set = sets.find((s) => same(s.name, spec));
   if (set) return set.channelIds;
   const bare = spec.replace(/^@/, "");

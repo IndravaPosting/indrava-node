@@ -61,7 +61,7 @@ export { finalSummary, timedOut, watchPost } from "./watch.ts";
 export { hasOffset, resolveAt, showAt, type When } from "./when.ts";
 
 /** Sent as `User-Agent` (a browser ignores it): `indrava-sdk-js/<version>`, then `userAgent`. Kept equal to package.json by a test. */
-export const VERSION = "0.8.8";
+export const VERSION = "0.10.0";
 
 /** The statuses a post leaves only when a person acts. */
 const SETTLED = ["published", "failed", "partial"];
@@ -452,6 +452,15 @@ export {
 } from "./broadcast-file.ts";
 export { type MediaFile, markdown, page, type Shown } from "./broadcast-html.ts";
 export {
+  applyLater,
+  type LaterAction,
+  type LaterItem,
+  laterLines,
+  planLater,
+  type Wanted,
+  whenOf,
+} from "./broadcast-later.ts";
+export {
   applyBroadcast,
   type BroadcastDiff,
   type Confirm,
@@ -463,17 +472,23 @@ export {
   exportSentBroadcast,
   type Follow,
   postReply,
+  type ResendAnswer,
   replyBroadcast,
+  resendBroadcast,
   scheduleLater,
   unsendBroadcast,
 } from "./broadcast-live.ts";
+export { checkOnly, pickOnly, planBroadcastOnly } from "./broadcast-only.ts";
 export * from "./broadcast-pings.ts";
 export {
   type BroadcastCheck,
   type BroadcastPlan,
   checkBroadcast,
   NO_WAY_BACK,
+  type PingCheck,
   type Problem,
+  pingCheckLine,
+  pingCheckOf,
   planBroadcast,
   planOf,
   type Server,
@@ -486,38 +501,8 @@ export {
   prepareBroadcast,
 } from "./broadcast-prepare.ts";
 export { type PreviewPart, previewBroadcast, sendBody, sendBroadcast } from "./broadcast-send.ts";
-export type {
-  Block,
-  BlockButton,
-  BlockKind,
-  BlockOf,
-  BroadcastFile,
-  Button,
-  Cleanup,
-  CodeProgram,
-  Discount,
-  Edit,
-  Embed,
-  FileCodes,
-  FileEdit,
-  FileMessage,
-  FilePart,
-  FileReply,
-  FileTheme,
-  FileThemePart,
-  Limits,
-  Manifest,
-  Media,
-  Mint,
-  Override,
-  Part,
-  PartPatch,
-  Persist,
-  Remind,
-  Reply,
-  ThemePatch,
-  Window,
-} from "./broadcast-types.ts";
+export * from "./broadcast-stages.ts";
+export type * from "./broadcast-types.ts";
 export { validateBroadcastFile } from "./broadcast-validate.ts";
 export {
   type Change,
@@ -581,13 +566,7 @@ export {
 } from "./codes.ts";
 export type { Fallback } from "./codes-live.ts";
 export { codesForPost, fallbackOf, LIVE_CODE_STATES } from "./codes-live.ts";
-export {
-  deleteProgram,
-  getProgram,
-  listPrograms,
-  providerTest,
-  saveProgram,
-} from "./codes-programs.ts";
+export * from "./codes-programs.ts";
 export { seconds } from "./duration.ts";
 export { type FileBuilder, file } from "./file-builder.ts";
 export type { Helpers } from "./helpers.ts";

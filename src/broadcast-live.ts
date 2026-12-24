@@ -1,7 +1,16 @@
 // A broadcast that is out: timed edits and replies, edit, reply, diff, apply, unsend and export.
 import { type Caller, op } from "./broadcast-call.ts";
-import { loadBroadcastFile } from "./broadcast-file.ts";
-import { NO_WAY_BACK } from "./broadcast-plan.ts";
+import { loadBroadcastFile, NAME } from "./broadcast-file.ts";
+import {
+  applyLater,
+  type LaterItem,
+  laterLines,
+  markReply,
+  planLater,
+  REPLY_MARK,
+  type Wanted,
+  writes,
+} from "./broadcast-later.ts";
 import {
   type BroadcastHost,
   type Group,
@@ -16,10 +25,12 @@ import {
   exportBroadcast,
   type Files,
   idempotencyKey,
+  partsOfPost,
   postBody,
+  replaced,
+  replaces,
   type Sent,
   stableJson,
-  uncarded,
   wirePart,
 } from "./broadcast-wire.ts";
 import { InputError } from "./errors.ts";
@@ -77,58 +88,57 @@ export async function postReply(
     // the post's codes are minted already: a reply mints none
     codes: undefined,
   });
+  // the key is of the body without its mark: a reply an older version sent is still the same reply
   const key = await idempotencyKey(r.m, `reply-${x.id}`, body, again);
-  return op<{ id: string }>(client, "posts.save", { ...body, ...when, idempotencyKey: key });
+  const marked = NAME.test(x.id) ? markReply(body, REPLY_MARK + x.id) : body;
+  return op<{ id: string }>(client, "posts.save", { ...marked, ...when, idempotencyKey: key });
 }
 
-/** The timed edits and replies of a sent post, scheduled; what is already scheduled is left as it is. */
+/** The file's timed edits and replies as `planLater` takes them. */
+const wanted = (r: PreparedBroadcast, postId: string): { edits: Wanted[]; replies: Wanted[] } => ({
+  edits: r.m.edits.map((e) => ({
+    name: e.id,
+    at: e.at,
+    partIndex: e.part,
+    body: wholePart(r.m, e, r.files),
+  })),
+  replies: r.m.replies.map((x) => ({
+    name: x.id,
+    at: x.at,
+    partIndex: x.part,
+    body: postBody(r.m, [x.message], r.to, r.files, {
+      ...x.settings,
+      replyToPostId: postId,
+      replyPartIndex: x.part,
+      codes: undefined,
+    }),
+  })),
+});
+
+/**
+ * The timed edits and replies of a sent post, scheduled under their names. What is already
+ * scheduled is left as it is: only `broadcast apply` moves, rewrites or cancels.
+ */
 export async function scheduleLater(
   client: Caller,
   r: PreparedBroadcast,
   postId: string,
 ): Promise<string[]> {
-  const lines: string[] = [];
-  const now = Date.now();
-  const waiting = r.m.edits.some((e) => e.at)
-    ? await op<{ at: string; partIndex?: number }[]>(
-        client,
-        "broadcasts.live.scheduledEdits.list",
-        {
-          postId,
-        },
-      )
-    : [];
-  for (const e of r.m.edits) {
-    if (!e.at) lines.push(`Edit ${e.id}: run "indrava broadcast edit" when you want it`);
-    else if (+new Date(e.at) <= now) lines.push(`Edit ${e.id}: ${e.at} has passed, left out`);
-    else if (
-      waiting.some((w) => +new Date(w.at) === +new Date(e.at as string) && w.partIndex === e.part)
-    )
-      lines.push(`Edit ${e.id}: already scheduled for ${e.at}`);
-    else {
-      await op(client, "broadcasts.live.scheduledEdits.create", {
-        postId,
-        at: e.at,
-        ...wholePart(r.m, e, r.files),
-      });
-      lines.push(`Edit ${e.id}: scheduled for ${e.at}`);
-    }
-  }
-  for (const x of r.m.replies) {
-    if (!x.at) lines.push(`Reply ${x.id}: run "indrava broadcast reply" when you want it`);
-    else if (+new Date(x.at) <= now) lines.push(`Reply ${x.id}: ${x.at} has passed, left out`);
-    else {
-      const { id } = await postReply(client, r, postId, x, {
-        action: "schedule",
-        scheduledAt: x.at,
-      });
-      lines.push(`Reply ${x.id}: scheduled for ${x.at} as ${id}`);
-    }
-  }
-  return lines;
+  if (!r.m.edits.length && !r.m.replies.length) return [];
+  const post = await getPost(client, postId);
+  const items = await planLater(client, post, r.m.ends, wanted(r, postId));
+  const safe = (x: LaterItem) => x.action === "create" || x.action === "adopt";
+  await applyLater(client, post, r.m, items.filter(safe));
+  return laterLines(
+    items.map((x) =>
+      writes(x) && !safe(x)
+        ? { ...x, note: `differs from the file (${x.action}): left as it is, run broadcast apply` }
+        : x,
+    ),
+  );
 }
 
-type LiveOptions = { vars?: Record<string, string> };
+type LiveOptions = { vars?: Record<string, string> /** the time "now" is (tests) */; now?: number };
 /** The theme a sent post went out in, when the file still has it; else "none". */
 export function usedTheme(
   post: Sent,
@@ -220,10 +230,19 @@ export async function replyBroadcast(
   return { id, lines: done.lines, exitCode: done.code };
 }
 
-/** What the file says differently from a sent post, per part, and the live values that start differently. */
-export type BroadcastDiff = { changes: Change[]; values: Record<string, unknown> };
+/**
+ * What the file says differently from a sent post: per part, the live values that start
+ * differently, the timed edits and replies against what is scheduled (`later`), and what would
+ * delete a message and send it again instead of editing it (`replaces`).
+ */
+export type BroadcastDiff = {
+  changes: Change[];
+  values: Record<string, unknown>;
+  later: LaterItem[];
+  replaces: string[];
+};
 
-/** The lines `diff` shows: each changed field as `- was` and `+ is`, then the live values. */
+/** The lines `diff` shows: each changed field as `- was` and `+ is`, the live values, then each timed edit and reply. */
 export function diffLines(d: BroadcastDiff): string[] {
   const lines = d.changes.flatMap((c) =>
     Object.entries(c.fields).flatMap(([k, { from, to }]) => [
@@ -234,6 +253,9 @@ export function diffLines(d: BroadcastDiff): string[] {
   );
   if (Object.keys(d.values).length)
     lines.push(`live values start at ${stableJson(d.values)} in the file`);
+  lines.push(...laterLines(d.later ?? []));
+  for (const x of d.replaces ?? [])
+    lines.push(`REPLACES\t${x}\tthe message would be deleted and sent again`);
   return lines;
 }
 
@@ -251,31 +273,68 @@ export async function diffSent(
   const values = Object.fromEntries(
     Object.entries(r.m.values).filter(([k, v]) => stableJson(was[k]) !== stableJson(v)),
   );
-  return { changes, values, prepared: r, post };
+  const later = await planLater(client, post, r.m.ends, wanted(r, postId), options.now);
+  const sent = partsOfPost(post);
+  const replacing = [
+    ...replaced(r.m, post).map((id) => `part ${id}`),
+    // a timed edit that flips the layout replaces the message when it runs
+    ...r.m.edits
+      .filter((e) => {
+        const base = sent[e.part];
+        const planned = later.find((x) => x.kind === "edit" && x.name === e.id);
+        return base && planned && writes(planned) && replaces(base, e.change);
+      })
+      .map((e) => `edit ${e.id} (when it runs)`),
+  ];
+  return { changes, values, later, replaces: replacing, prepared: r, post };
 }
 
-/** `indrava broadcast apply`: edits every changed part of a sent post to what the file says. `results` is empty when nothing differs. */
+/**
+ * `indrava broadcast apply`: edits every changed part of a sent post to what the file says, and
+ * makes its scheduled edits and replies what the file says (created, moved, rewritten, cancelled
+ * by name). It never sends a message: a plan that would replace one is refused before anything
+ * changes unless `allowReplace`, and a reply whose time has passed is skipped. `show` gets the
+ * diff before anything is asked or changed; `dryRun` stops there.
+ */
 export async function applyBroadcast(
   client: Caller,
   host: BroadcastHost,
   file: string,
   postId: string,
-  options: LiveOptions & { confirm?: Confirm } = {},
+  options: LiveOptions & {
+    confirm?: Confirm;
+    show?: (lines: string[]) => void;
+    dryRun?: boolean;
+    allowReplace?: boolean;
+  } = {},
 ) {
   const d = await diffSent(client, host, file, postId, options);
-  if (!d.changes.length)
-    return { ...d, applied: false, results: [] as EditResult[], ...editSummary([]) };
-  const back = uncarded(d.prepared.m, d.post);
-  if (back.length) throw new InputError(`Part ${back.join(", ")}: ${NO_WAY_BACK}`);
+  const todo = d.later.filter(writes);
+  const none = {
+    ...d,
+    applied: false,
+    results: [] as EditResult[],
+    later: d.later,
+    done: [] as LaterItem[],
+    ...editSummary([]),
+  };
+  if (!d.changes.length && !todo.length) return none;
+  if (d.replaces.length && !options.allowReplace)
+    throw new InputError(
+      `${d.replaces.join(", ")}: Discord cannot make this change in place, so each server's message would be deleted and sent again. apply never sends a message on its own: keep the layout, or add --allow-replace (allowReplace) to let it`,
+    );
+  options.show?.(diffLines(d));
+  if (options.dryRun) return none;
   await options.confirm?.(
-    `${diffLines(d).join("\n")}\nThis edits ${d.changes.length} part(s) in every server.`,
+    `This edits ${d.changes.length} part(s) in every server and changes ${todo.length} scheduled edit(s) or replies. ${d.replaces.length ? `${d.replaces.join(", ")}: each server's message is deleted and sent again (allowReplace).` : "No message is sent."}`,
   );
   const results: EditResult[] = [];
   for (const c of d.changes)
     results.push(
       ...(await op<EditResult[]>(client, "broadcasts.posts.editAll", { postId, ...editOf(c) })),
     );
-  return { ...d, applied: true, results, ...editSummary(results) };
+  const done = await applyLater(client, d.post, d.prepared.m, todo);
+  return { ...d, applied: true, results, done, ...editSummary(results) };
 }
 
 type Unsent = { partnerId: string; partIndex: number; status: string; reason?: string };
@@ -306,6 +365,42 @@ export async function unsendBroadcast(
     deleted: results.filter((r) => r.status === "deleted").length,
     exitCode: (failed.length ? 1 : 0) as 0 | 1,
   };
+}
+
+type ResendRow = {
+  partnerId: string;
+  partnerName: string | null;
+  serverKey: string | null;
+  partIndex: number;
+  status?: string;
+  messageId?: string;
+  reason?: string;
+};
+export type ResendAnswer = {
+  dryRun: boolean;
+  willSend: ResendRow[];
+  sent: ResendRow[];
+  refused: ResendRow[];
+};
+/**
+ * Sends a post's parts again to some partners through their current webhook (after a webhook was
+ * replaced: its old messages cannot be edited). `partners`: ids or keys; `parts` count from 1.
+ * A partner that still has an editable sent copy is refused (`already_sent`) unless `force`.
+ */
+export async function resendBroadcast(
+  client: Caller,
+  postId: string,
+  options: { partners: string[]; parts?: number[]; dryRun?: boolean; force?: boolean },
+) {
+  const r = await op<ResendAnswer>(client, "broadcasts.posts.resend", {
+    postId,
+    partnerIds: options.partners,
+    ...(options.parts?.length && { parts: options.parts.map((n) => n - 1) }),
+    ...(options.dryRun && { dryRun: true }),
+    ...(options.force && { force: true }),
+  });
+  const failed = r.sent.filter((x) => x.status !== "sent");
+  return { ...r, exitCode: (failed.length || r.refused.length ? 1 : 0) as 0 | 1 };
 }
 
 /** A sent post as the YAML of a broadcast file (its uploaded files by media id). */

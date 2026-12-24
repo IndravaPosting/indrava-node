@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- Channels added to and removed from stored posts, backfill (now or at a time), left-out channels; channel sets with default templates and an announce default; scheduled edits updated in place with final states; named edits and replies (`broadcast diff|apply`); giveaway timeline and stages (`waitForStage`); campaign `add` with `now`, `again`, `at`; short ids (8 or more characters) wherever an id is taken; batch costs.
+- 0.9.0 and 0.9.1 (2026-12-22): one message per server per campaign, held-server release, test-only keys.
+
 ## 0.8.8
 
 - Campaign event payloads carry `postId` (`campaign.code_problem`: the post whose code it is).

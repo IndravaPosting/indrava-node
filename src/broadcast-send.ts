@@ -3,6 +3,7 @@ import { type Caller, op } from "./broadcast-call.ts";
 import { fillCode, previewCode } from "./broadcast-codes.ts";
 import type { MediaFile } from "./broadcast-html.ts";
 import { type Confirm, type Follow, scheduleLater, wholePart } from "./broadcast-live.ts";
+import { checkOnly } from "./broadcast-only.ts";
 import { checkBroadcast, fileLinkProblems, planOf, type Server } from "./broadcast-plan.ts";
 import {
   type BroadcastHost,
@@ -62,6 +63,8 @@ type Send = {
  * and waits until every part is out. Not sent: `sent` is false and `plan` says why (exit code 1).
  * The same file sent again returns the first post; `again` sends a new one with new codes.
  * `confirm` is asked before a live send (a test send needs none); `progress` hears "Post id: waiting".
+ * `only`: partners or servers of the group by id, key or name: the send goes to them alone, and
+ * codes are made for them alone.
  */
 export async function sendBroadcast(
   client: Caller,
@@ -69,6 +72,7 @@ export async function sendBroadcast(
   file: string,
   options: RunOptions & {
     again?: boolean;
+    only?: string[];
     confirm?: Confirm;
     follow: Follow;
     progress?: (message: string) => void;
@@ -76,13 +80,21 @@ export async function sendBroadcast(
 ) {
   const again = options.again ? new Date().toISOString() : "";
   const r = await prepareBroadcast(client, host, file, options);
-  const check = await checkBroadcast(client, r);
+  const whole = await checkBroadcast(client, r);
+  const narrowed = options.only?.length
+    ? await checkOnly(client, r, whole, options.only)
+    : undefined;
+  const check = narrowed?.check ?? whole;
   if (check.errors.length) return { sent: false as const, plan: planOf(r, check, 1), exitCode: 1 };
   const test = r.to.test;
   const reach = check.servers.reduce((n, s) => n + s.picked.length, 0);
   if (!test) await options.confirm?.(`This sends ${r.m.name} to ${reach} real partners.`);
   // --again: a new set of codes under new keys
-  const body = sendBody(r, again ? { codesAgain: true } : {});
+  const body = sendBody(r, {
+    ...(again && { codesAgain: true }),
+    // the server sends to, and mints for, the partners a post names
+    ...(narrowed && { partners: narrowed.partnerIds.join(",") }),
+  });
   const { id } = await op<{ id: string }>(client, "posts.save", {
     ...body,
     // the same content again on purpose (only a send takes it, not a check)

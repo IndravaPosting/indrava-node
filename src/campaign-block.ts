@@ -16,6 +16,10 @@ export type CampaignBlock = {
   endsAt?: string | null;
   tz?: string;
   hold?: CampaignHold[];
+  /** servers (key, short name, partner key or name) that are not part of the campaign at all */
+  exclude?: string[];
+  /** the campaign goes to these servers of the group alone */
+  only?: string[];
   confirm?: {
     before?: string[] | "all" | "none";
     lead?: string;
@@ -44,7 +48,7 @@ const ONE_OF: Record<string, string[]> = {
 };
 const BEFORE = ["start", "late-waves", "edits", "replies", "end"];
 const KEYS =
-  "name at endsAt tz hold confirm notify spread timeline themeAt onProblem onBlocked onNewPartner freezeMinutes".split(
+  "name at endsAt tz hold exclude only confirm notify spread timeline themeAt onProblem onBlocked onNewPartner freezeMinutes".split(
     " ",
   );
 
@@ -94,6 +98,12 @@ export function checkCampaign(v: unknown): void {
       if (x.until !== undefined) checkUntil(x.until, at, tz);
     });
   }
+  for (const k of ["exclude", "only"])
+    if (
+      c[k] !== undefined &&
+      !(Array.isArray(c[k]) && c[k].every((x) => typeof x === "string" && x))
+    )
+      throw new InputError(`campaign: ${k} is a list of servers`);
   if (c.confirm !== undefined) {
     const f = obj(c.confirm, "campaign: confirm");
     const b = f.before;

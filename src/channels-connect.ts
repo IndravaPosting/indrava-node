@@ -12,6 +12,10 @@ export type ConnectOptions = {
   clientId?: string;
   /** invite lifetime in seconds */
   expiresIn?: number;
+  /** with invite: the channel set the connected channel joins (an id) */
+  addToSetId?: string;
+  /** with invite: the channel whose post template the connected channel starts with (an id) */
+  templateFromChannelId?: string;
   /** the provider's fields: credentials, or the app's keys for an OAuth sign-in */
   fields?: Record<string, string>;
 };
@@ -40,6 +44,8 @@ export async function planConnect(client: Api, o: ConnectOptions): Promise<Conne
         provider: o.provider,
         ...(o.clientId && { clientId: o.clientId }),
         ...(o.expiresIn && { expiresIn: o.expiresIn }),
+        ...(o.addToSetId && { addToSetId: o.addToSetId }),
+        ...(o.templateFromChannelId && { templateFromChannelId: o.templateFromChannelId }),
       },
     };
   const fields = o.fields ?? {};

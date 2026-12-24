@@ -97,6 +97,13 @@ export type CampaignEdit = CampaignWrite & {
   holdsRemove?: string[];
   serversAdd?: string[];
   serversRemove?: string[];
+  /** replaces the servers left out of the campaign (no hold, nothing to release); before the send only */
+  exclude?: string[];
+  excludeAdd?: string[];
+  /** back in: out of `exclude`, and into `only` when there is one */
+  include?: string[];
+  /** replaces the only-list; empty: the whole group again */
+  only?: string[];
   file?: Obj;
   post?: Obj;
   /** "discord:<x>", "email:<x>", "webhook:<x>" or "push" */
@@ -109,9 +116,111 @@ export type CampaignEditHold = {
   onRelease?: "send" | "skip" | "ask";
   reason?: string;
 };
-export type CampaignDiff = {
+/** A server `exclude` or `only` leaves out of a campaign: it has no row, hold or release. */
+export type CampaignExcluded = {
+  serverKey: string;
+  name: string;
+  reason: "excluded_by_campaign";
+  partners?: { id: string; key: string; name: string }[];
+};
+/** Who a group posts as; null: each webhook's own name or picture. */
+export type CampaignIdentity = {
+  groupId: string;
+  group: string;
+  username: string | null;
+  avatarUrl: string | null;
+  test: boolean;
+};
+/** `group_no_identity`, `test_identity_differs`: said, never a refusal. */
+export type CampaignWarning = { code: string; message: string };
+/** For the roles the file pings: whose the last partner check confirmed, and whose it could not. */
+export type CampaignPingCheck = {
+  verified: { partnerId: string; name: string }[];
+  unverified: { partnerId: string; name: string; roles: string[]; why: string }[];
+};
+/** What `create` with `dryRun` answers beside the times (also `edit`'s dry-run `plan`, without identity and pingCheck). */
+export type CampaignDryRun = Obj & {
+  dryRun: true;
+  exclude: { server: string; name: string }[];
+  only: { server: string; name: string }[];
+  excluded: CampaignExcluded[];
+  identity: CampaignIdentity[];
+  warnings: CampaignWarning[];
+  pingCheck: CampaignPingCheck;
+};
+/** `status`'s `pingMismatches`: a server whose message pinged something else than asked. */
+export type CampaignPingMismatch = {
+  serverKey: string;
+  name: string;
+  expected: string[];
+  actual: string[];
+};
+/** Exactly who a release or unhold messages: the released servers and their partners. */
+export type CampaignSentTo = {
+  serverKey: string;
+  name: string;
+  partners: { id: string; key: string; name: string }[];
+}[];
+/**
+ * What the wave of a release, unhold or add sends, the same on a dry run and for real.
+ * `willSend`: one entry per message target (after the start: also any other server of the campaign
+ * that is planned and due then). `skipped`: who is left out and why (`already_has_it`: the
+ * partner's server has the campaign's message and never gets it twice; `disabled`,
+ * `invalid_webhook`, ...).
+ *
+ * After the first send (API of 2026-12-23 on): one message per server per campaign, kept by the
+ * database. `alreadyHasIt` lists the servers that have it; no release, unhold, resume, move,
+ * update or add sends them another. Only `again` (exact server keys) sends a second copy.
+ */
+export type CampaignWave = {
+  willSend: {
+    serverKey: string;
+    serverName: string;
+    partnerId: string;
+    partnerKey: string;
+    partnerName: string;
+    /** how many parts the post it gets has */
+    parts: number;
+  }[];
+  skipped: { serverKey: string; partnerId: string; partnerName: string; reason: string }[];
+  /** servers that have the campaign's message: never sent it again */
+  alreadyHasIt?: {
+    serverKey: string;
+    serverName: string;
+    partnerId: string;
+    partnerName: string;
+    reason: "already_has_it";
+  }[];
+  /** the campaign has sent (or queued) its message somewhere */
+  hasSent?: boolean;
+  /** with `again`: each second copy, per partner and part */
+  again?: (Obj & { serverKey: string; postId: string; partnerId: string; partIndex: number })[];
+  /** replies whose time has passed: a late server does not get them */
+  skippedPast?: { kind: "reply"; ref: string; at: string }[];
+};
+/** A server a wave call did nothing with. `serverKey` and `reason` repeat `server` and `why`. */
+export type CampaignRefused = {
+  server: string;
+  why: string;
+  serverKey?: string;
+  partnerId?: string | null;
+  reason?: string;
+};
+/** `now`: the servers send at once. `again`: these server keys (1 to 25, exact) get a SECOND copy. */
+/** `at` (add only): the added servers are held until then, then sent. */
+export type CampaignWaveInput = CampaignWrite & { now?: boolean; again?: string[]; at?: string };
+export type CampaignRelease = Partial<CampaignWave> & {
+  /** only on a dry run: nothing changed */
+  dryRun?: true;
+  released?: string[];
+  sentTo: CampaignSentTo;
+  refused: CampaignRefused[];
+};
+export type CampaignDiff = Partial<CampaignWave> & {
   dryRun: boolean;
   version: number;
+  /** `unhold`: who gets the message because of it */
+  sentTo?: CampaignSentTo;
   diff: { field: string; server?: string; old: unknown; new: unknown }[];
   refused?: { field: string; server?: string; why: string }[];
   campaign?: CampaignRow;
@@ -129,9 +238,10 @@ export type Subscribe = {
   digest?: "none" | "hourly";
 };
 
-const KEEP = "confirm spread timeline themeAt onProblem onBlocked onNewPartner freezeMinutes".split(
-  " ",
-);
+const KEEP =
+  "exclude only confirm spread timeline themeAt onProblem onBlocked onNewPartner freezeMinutes".split(
+    " ",
+  );
 /**
  * The `config` of `campaign.create` from a file's `campaign` block: the block's `hold` becomes
  * the server's `holds`, `endsAt` (with `at`) its `lengthHours`; `at`, `tz`, `name` and `notify`
@@ -203,10 +313,13 @@ export function campaignApi(get: () => Req) {
     unshare: (id: string, shareId = "all") => r("DELETE", at(id, `/share/${q(shareId)}`)),
     hold: (id: string, names: string[], o: HoldInput = {}) =>
       post(id, "/hold", { ...o, servers: names }),
-    release: (id: string, names: string[], o: CampaignWrite & { now?: boolean } = {}) =>
-      post(id, "/release", { ...o, servers: names }),
-    add: (id: string, names: string[], o: CampaignWrite = {}) =>
-      post(id, "/servers", { ...o, servers: names }),
+    release: (id: string, names: string[], o: CampaignWaveInput = {}) =>
+      post(id, "/release", { ...o, servers: names }) as Promise<CampaignRelease>,
+    /** `now`: the added servers send at once and follow the first post's pending edits and replies. */
+    add: (id: string, names: string[], o: CampaignWaveInput = {}) =>
+      post(id, "/servers", { ...o, servers: names }) as Promise<
+        Obj & Partial<CampaignWave> & { dryRun?: true; refused?: CampaignRefused[] }
+      >,
     remove: (id: string, names: string[], o: CampaignWrite = {}) =>
       post(id, "/servers/remove", { ...o, servers: names }),
     confirm: (id: string, o: Decision = {}) => post(id, "/confirm", o),

@@ -4,6 +4,7 @@ import { type FileHost, loadBroadcastFile, localFiles } from "./broadcast-file.t
 import type { Manifest } from "./broadcast-types.ts";
 import type { Files } from "./broadcast-wire.ts";
 import { InputError } from "./errors.ts";
+import { byShortId } from "./short-id.ts";
 import { resolveTheme, type ThemeCalendar, themeProblems } from "./themes.ts";
 
 export type Group = {
@@ -12,6 +13,9 @@ export type Group = {
   channelId: string | null;
   test: boolean;
   allowPartnerPingEveryone?: boolean;
+  /** what its webhooks post as; null: each webhook's own default name or picture */
+  username?: string | null;
+  avatarUrl?: string | null;
 };
 
 /** A `FileHost` that can also check for and upload the files a broadcast names. */
@@ -42,9 +46,10 @@ export function groupFor(
   test: boolean,
 ): Group & { channelId: string } {
   const named = (name: string) => {
-    const found = groups.filter(
+    const exact = groups.filter(
       (g) => g.id === name || g.name.toLowerCase() === name.toLowerCase(),
     );
+    const found = exact.length ? exact : byShortId(groups, name, "group");
     if (found.length !== 1)
       throw new InputError(
         found.length
